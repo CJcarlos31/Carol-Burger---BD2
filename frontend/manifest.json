@@ -1,0 +1,18 @@
+{
+  "name": "Doña Burger — Gestión de Pedidos",
+  "short_name": "Doña Burger",
+  "description": "Toma de pedidos, cocina y administración en tiempo real.",
+  "lang": "es-CO",
+  "id": "./login.html",
+  "start_url": "./login.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFFDF7",
+  "theme_color": "#171512",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

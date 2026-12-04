@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Administración — Doña Burger</title>
+  <link rel="stylesheet" href="./styles/styles.css">
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#171512">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Doña Burger">
+</head>
+<body>
+  <header class="barra">
+    <div class="rol"><small>Estás en</small>Panel de Administración</div>
+    <a href="login.html" class="btn-barra">Cerrar Sesión</a>
+    <p class="estado-sync" id="sync-admin"></p>
+  </header>
+
+  <main class="contenido">
+
+    <section class="estadisticas-dia">
+  <h2>📊 Estadísticas del Día</h2>
+
+  <div class="rejilla-kpi">
+    <article class="tarjeta-kpi">
+      <span class="kpi-etiqueta">Ventas Totales</span>
+      <strong class="kpi-valor">$1.250.000</strong>
+    </article>
+
+    <article class="tarjeta-kpi">
+      <span class="kpi-etiqueta">Pedidos Entregados</span>
+      <strong class="kpi-valor">48</strong>
+    </article>
+
+    <article class="tarjeta-kpi">
+      <span class="kpi-etiqueta">Producto Más Vendido</span>
+      <strong class="kpi-valor">Doña Burger Doble</strong>
+    </article>
+  </div>
+</section>
+
+
+
+    <section class="gestion-menu" aria-labelledby="titulo-gestion-menu">
+
+      <header class="gestion-menu-encabezado">
+        <h2 id="titulo-gestion-menu">🍔 Gestión del Menú</h2>
+        <button type="button" class="btn btn-verde btn-agregar" id="btn-agregar-producto">➕ Agregar Producto</button>
+      </header>
+
+      <ul class="lista-menu" id="lista-menu" role="list">
+
+        <li class="fila-menu" data-id="1">
+          <span class="fila-menu-emo" aria-hidden="true">🍔</span>
+          <span class="fila-menu-nombre">Hamburguesa clásica</span>
+          <span class="fila-menu-precio">$15.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Hamburguesa clásica">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Hamburguesa clásica">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="2">
+          <span class="fila-menu-emo" aria-hidden="true">🍔</span>
+          <span class="fila-menu-nombre">Hamburguesa doble</span>
+          <span class="fila-menu-precio">$22.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Hamburguesa doble">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Hamburguesa doble">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="3">
+          <span class="fila-menu-emo" aria-hidden="true">🌭</span>
+          <span class="fila-menu-nombre">Perro caliente</span>
+          <span class="fila-menu-precio">$12.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Perro caliente">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Perro caliente">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="4">
+          <span class="fila-menu-emo" aria-hidden="true">🍟</span>
+          <span class="fila-menu-nombre">Salchipapa</span>
+          <span class="fila-menu-precio">$14.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Salchipapa">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Salchipapa">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="5">
+          <span class="fila-menu-emo" aria-hidden="true">🍟</span>
+          <span class="fila-menu-nombre">Papas francesas</span>
+          <span class="fila-menu-precio">$7.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Papas francesas">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Papas francesas">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="6">
+          <span class="fila-menu-emo" aria-hidden="true">🥤</span>
+          <span class="fila-menu-nombre">Gaseosa 400 ml</span>
+          <span class="fila-menu-precio">$4.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Gaseosa 400 ml">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Gaseosa 400 ml">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="7">
+          <span class="fila-menu-emo" aria-hidden="true">🧃</span>
+          <span class="fila-menu-nombre">Jugo natural</span>
+          <span class="fila-menu-precio">$6.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Jugo natural">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Jugo natural">🗑️ Quitar</button>
+          </div>
+        </li>
+
+        <li class="fila-menu" data-id="8">
+          <span class="fila-menu-emo" aria-hidden="true">💧</span>
+          <span class="fila-menu-nombre">Agua</span>
+          <span class="fila-menu-precio">$3.000</span>
+          <div class="fila-menu-acciones">
+            <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar Agua">✏️ Cambiar</button>
+            <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar Agua">🗑️ Quitar</button>
+          </div>
+        </li>
+
+      </ul>
+    </section>
+
+    <section class="historial-pedidos" aria-labelledby="titulo-historial">
+      <header class="historial-encabezado">
+        <h2 id="titulo-historial">📋 Historial de Pedidos</h2>
+      </header>
+
+      <div class="filtros-historial">
+        <input type="text" placeholder="Buscar por cliente o turno..." class="input-busqueda" aria-label="Buscar pedidos">
+        <div class="botones-filtro" role="group" aria-label="Filtros de estado">
+          <button type="button" class="btn-filtro active">Todos</button>
+          <button type="button" class="btn-filtro">Entregados</button>
+          <button type="button" class="btn-filtro">En Proceso</button>
+          <button type="button" class="btn-filtro">Cancelados</button>
+        </div>
+      </div>
+
+      <div class="contenedor-tabla">
+        <table class="tabla-historial">
+          <thead>
+            <tr>
+              <th>Turno</th>
+              <th>Cliente</th>
+              <th>Productos</th>
+              <th>Total</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>#001</strong></td>
+              <td>Carlos Gómez</td>
+              <td>1x Burger Clásica, 1x Papas</td>
+              <td>$25.000</td>
+              <td><span class="badge entregado">Entregado</span></td>
+            </tr>
+            <tr>
+              <td><strong>#002</strong></td>
+              <td>María López</td>
+              <td>2x Doble Carne, 1x Gaseosa</td>
+              <td>$42.000</td>
+              <td><span class="badge en-proceso">En Proceso</span></td>
+            </tr>
+            <tr>
+              <td><strong>#003</strong></td>
+              <td>Juan Pérez</td>
+              <td>1x Burger Veggie</td>
+              <td>$18.000</td>
+              <td><span class="badge cancelado">Cancelado</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer-global">
+    <div class="contenido-footer">
+      <p class="branding-footer">Doña Burger Web App Platform &copy; 2026</p>
+      <p class="integrantes-footer">
+        <strong>Integrantes del equipo:</strong>
+        <span>1. Joel Alejandro Torres Cañas</span> |
+        <span>2. Carlos</span> |
+        <span>3.Daniel Mendoza Durán </span> |
+        <span>4. Henry</span>
+      </p>
+    </div>
+  </footer>
+
+  <script src="scripts.js"></script>
+</body>
+</html>
