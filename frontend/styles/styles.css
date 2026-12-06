@@ -1041,6 +1041,19 @@ select.campo {
 .historial-pedidos .filtros-historial .input-busqueda:focus {
   border-color: var(--mostaza-osc);
 }
+.historial-pedidos .filtros-historial .rango-fechas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+}
+.historial-pedidos .filtros-historial .rango-fechas .campo {
+  width: auto;
+  min-height: 56px;
+  padding: 0.5rem;
+  font-size: 1rem;
+}
 .historial-pedidos .filtros-historial .botones-filtro {
   display: flex;
   gap: 0.5rem;

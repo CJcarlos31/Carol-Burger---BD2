@@ -76,8 +76,22 @@ async function cargarPedidos() {
 }
 
 async function cargarAdmin() {
+  const filtros = new URLSearchParams();
+  const desde = $('historial-desde')?.value;
+  const hasta = $('historial-hasta')?.value;
+  if (desde) filtros.set('desde', desde);
+  if (hasta) filtros.set('hasta', hasta);
+
+  const estados = {
+    entregado: 'entregado',
+    proceso: 'cocinando,listo',
+    cancelado: 'cancelado'
+  }[filtroEstado];
+  if (estados) filtros.set('estado', estados);
+
+  const queryHistorial = filtros.toString();
   const [his, estadisticas] = await Promise.all([
-    api('/pedidos?hoy=true'),
+    api(`/pedidos${queryHistorial ? `?${queryHistorial}` : ''}`),
     api('/admin/estadisticas')
   ]);
 
@@ -532,18 +546,24 @@ function iniciarAdmin() {
     if (btn.dataset.accion === 'quitar') confirmarQuitar(id);
   });
 
-  const valores = ['todos', 'entregado', 'proceso', 'cancelado'];
-  document.querySelectorAll('.btn-filtro').forEach((b, i) => {
-    b.addEventListener('click', () => {
-      filtroEstado = valores[i];
+  document.querySelectorAll('.btn-filtro').forEach(b => {
+    b.addEventListener('click', async () => {
+      filtroEstado = b.dataset.estado;
       document.querySelectorAll('.btn-filtro').forEach(x => x.classList.toggle('active', x === b));
-      pintarHistorial();
+      try { await cargarAdmin(); }
+      catch (error) { mostrarAviso(`No se pudo filtrar el historial: ${error.message}`); }
     });
   });
 
   const busqueda = document.querySelector('.input-busqueda');
   if (busqueda) busqueda.addEventListener('input', e => { textoBusqueda = e.target.value.trim(); pintarHistorial(); });
-  // TODO: [TAREA PARA COMPAÑERO 2] Agregar controles de fecha desde/hasta y un filtro de estado; llamar GET /api/pedidos con parámetros, mantener la búsqueda por cliente/turno y comprobar que cambie la tabla al variar cada filtro.
+
+  ['historial-desde', 'historial-hasta'].forEach(id => {
+    $(id).addEventListener('change', async () => {
+      try { await cargarAdmin(); }
+      catch (error) { mostrarAviso(`No se pudo filtrar el historial: ${error.message}`); }
+    });
+  });
 }
 
 /* ---------------------------------------------------------------

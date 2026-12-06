@@ -805,6 +805,21 @@ $historial-cancelado-texto: #721C24;
       }
     }
 
+    .rango-fechas {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+      font-weight: 700;
+
+      .campo {
+        width: auto;
+        min-height: 56px;
+        padding: .5rem;
+        font-size: 1rem;
+      }
+    }
+
     .botones-filtro {
       display: flex;
       gap: 0.5rem;
