@@ -44,6 +44,7 @@ record EstadoRequest(@NotBlank(message = "Indica el estado") String estado) {}
 record GrupoCambios(String titulo, String emo, List<String> tipos, List<String> opciones) {}
 record CotizacionItem(Long id_prod, String nombre, Integer precio, Integer cant, List<String> notas) {}
 record CotizacionResponse(Integer total, List<CotizacionItem> items) {}
+record EstadisticasResponse(Long ventas, Long entregados, Double promedio, String masVendido) {}
 
 /* Devuelve los errores esperados de la API con un mensaje JSON uniforme. */
 @RestControllerAdvice
@@ -170,22 +171,31 @@ class AppService {
         menu.save(producto);
     }
 
-    List<Pedido> listarPedidos(String estado, boolean hoy) {
-        if (hoy) {
-            OffsetDateTime inicio = LocalDate.now(RESTAURANT_ZONE)
-                    .atStartOfDay(RESTAURANT_ZONE)
-                    .toOffsetDateTime();
-            return pedidos.findByCreadoGreaterThanEqualOrderByCreadoDesc(inicio);
+    List<Pedido> listarPedidos(String estado, boolean hoy, LocalDate desde, LocalDate hasta) {
+        if (hoy && (desde != null || hasta != null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Usa hoy o un rango de fechas, no ambos");
+        }
+        if (desde != null && hasta != null && desde.isAfter(hasta)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha inicial no puede ser posterior a la fecha final");
         }
 
-        if (estado != null && !estado.isBlank()) {
-            List<String> estadosSolicitados = List.of(estado.split(","));
-            if (!ORDER_STATES.containsAll(estadosSolicitados)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
-            }
-            return pedidos.findByEstadoInOrderByCreadoAsc(estadosSolicitados);
+        OffsetDateTime inicio = hoy
+                ? LocalDate.now(RESTAURANT_ZONE).atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime()
+                : desde == null ? null : desde.atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime();
+        OffsetDateTime finExclusivo = hoy
+                ? inicio.plusDays(1)
+                : hasta == null ? null : hasta.plusDays(1).atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime();
+
+        List<String> estadosSolicitados = estado == null || estado.isBlank()
+                ? new ArrayList<>(ORDER_STATES)
+                : java.util.Arrays.stream(estado.split(","))
+                        .map(String::trim)
+                        .toList();
+        if (estadosSolicitados.isEmpty() || !ORDER_STATES.containsAll(estadosSolicitados)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
         }
-        return pedidos.findAllByOrderByCreadoAsc();
+
+        return pedidos.buscarHistorial(inicio, finExclusivo, estadosSolicitados);
     }
 
     /** Cotiza con precios consultados en PostgreSQL; el navegador nunca envía precios. */
@@ -261,7 +271,27 @@ class AppService {
         return pedidos.save(pedido);
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 1] Calcular ventas entregadas, cantidad y promedio de tickets, y producto más vendido para hoy. Excluir cancelados y devolver un DTO de estadísticas.
+    /** Calcula las métricas del día usando consultas JPA y la zona horaria del restaurante. */
+    @Transactional(readOnly = true)
+    EstadisticasResponse obtenerEstadisticas() {
+        OffsetDateTime inicio = LocalDate.now(RESTAURANT_ZONE)
+                .atStartOfDay(RESTAURANT_ZONE)
+                .toOffsetDateTime();
+        OffsetDateTime fin = inicio.plusDays(1);
+
+        ResumenVentasProjection resumen = pedidos.resumirVentasEntregadas(inicio, fin);
+        String masVendido = pedidos.productosMasVendidosEntregados(inicio, fin)
+                .stream()
+                .findFirst()
+                .orElse("Sin ventas");
+
+        return new EstadisticasResponse(
+                resumen.getVentas(),
+                resumen.getEntregados(),
+                resumen.getPromedio(),
+                masVendido);
+    }
+
     // TODO: [TAREA PARA COMPAÑERO 3] Añadir stock/disponibilidad en Producto y descontarlo en esta transacción; rechazar pedidos que excedan existencias.
 
     private Producto productoDisponible(Long id) {
@@ -342,7 +372,12 @@ class ApiController {
         return service.listarDestinosRapidos();
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 1] Agregar GET /api/admin/estadisticas protegido para admin y conectar el DTO de métricas de AppService.
+    /** Las métricas son información administrativa y se calculan en el servicio. */
+    @GetMapping("/admin/estadisticas")
+    EstadisticasResponse estadisticas(@RequestHeader("X-Role") String rol) {
+        exigirAdmin(rol);
+        return service.obtenerEstadisticas();
+    }
 
     @PostMapping("/menu")
     Producto crearProducto(@RequestHeader("X-Role") String rol, @Valid @RequestBody MenuRequest request) {
@@ -386,13 +421,14 @@ class ApiController {
     }
 
     @GetMapping("/pedidos")
-    // TODO: [TAREA PARA COMPAÑERO 2] Aceptar desde/hasta y estado como filtros, validarlos en AppService y devolver solo los pedidos que cumplan todos los criterios.
     List<Pedido> pedidos(
             @RequestHeader("X-Role") String rol,
             @RequestParam(required = false) String estado,
-            @RequestParam(defaultValue = "false") boolean hoy) {
+            @RequestParam(defaultValue = "false") boolean hoy,
+            @RequestParam(required = false) LocalDate desde,
+            @RequestParam(required = false) LocalDate hasta) {
         exigirRol(rol);
-        return service.listarPedidos(estado, hoy);
+        return service.listarPedidos(estado, hoy, desde, hasta);
     }
 
     @PatchMapping("/pedidos/{id}/estado")
