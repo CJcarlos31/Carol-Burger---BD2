@@ -195,6 +195,20 @@
     </section>
   </main>
 
+  <!-- El panel admin reutiliza el mismo modal de alta y edición que las demás vistas. -->
+  <div class="velo" id="velo" role="dialog" aria-modal="true">
+    <div class="dialogo">
+      <h2 id="dlg-titulo"></h2>
+      <p id="dlg-texto"></p>
+      <div class="botones" id="dlg-botones"></div>
+    </div>
+  </div>
+
+  <div class="aviso" id="aviso" role="status">
+    <p id="aviso-texto"></p>
+  </div>
+  <div aria-live="polite" class="oculto" id="anuncio"></div>
+
   <footer class="footer-global">
     <div class="contenido-footer">
       <p class="branding-footer">Doña Burger Web App Platform &copy; 2026</p>
