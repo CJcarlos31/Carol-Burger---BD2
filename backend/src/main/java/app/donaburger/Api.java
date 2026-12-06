@@ -421,13 +421,14 @@ class ApiController {
     }
 
     @GetMapping("/pedidos")
-    // TODO: [TAREA PARA COMPAÑERO 2] Aceptar desde/hasta y estado como filtros, validarlos en AppService y devolver solo los pedidos que cumplan todos los criterios.
     List<Pedido> pedidos(
             @RequestHeader("X-Role") String rol,
             @RequestParam(required = false) String estado,
-            @RequestParam(defaultValue = "false") boolean hoy) {
+            @RequestParam(defaultValue = "false") boolean hoy,
+            @RequestParam(required = false) LocalDate desde,
+            @RequestParam(required = false) LocalDate hasta) {
         exigirRol(rol);
-        return service.listarPedidos(estado, hoy);
+        return service.listarPedidos(estado, hoy, desde, hasta);
     }
 
     @PatchMapping("/pedidos/{id}/estado")
