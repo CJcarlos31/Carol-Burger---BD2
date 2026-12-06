@@ -76,10 +76,17 @@ async function cargarPedidos() {
 }
 
 async function cargarAdmin() {
-  const his = await api('/pedidos?hoy=true');
-  const kpi = document.querySelectorAll('.kpi-valor');
-  // TODO: [TAREA PARA COMPAÑERO 1] Consumir GET /api/admin/estadisticas; el navegador no debe calcular métricas de pedidos.
-  if (kpi.length >= 3) kpi.forEach(valor => { valor.textContent = '—'; });
+  const [his, estadisticas] = await Promise.all([
+    api('/pedidos?hoy=true'),
+    api('/admin/estadisticas')
+  ]);
+
+  // Las cifras vienen calculadas por el backend; aquí solo se presentan.
+  $('kpi-ventas').textContent = pesos(estadisticas.ventas);
+  $('kpi-entregados').textContent = estadisticas.entregados.toLocaleString('es-CO');
+  $('kpi-promedio').textContent = pesos(estadisticas.promedio);
+  $('kpi-mas-vendido').textContent = estadisticas.masVendido;
+
   historial = his;
   pintarHistorial();
 }
