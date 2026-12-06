@@ -339,6 +339,7 @@ class AppService {
     }
 
     /** Valida aquí las transiciones por rol; la solicitud del cliente no autoriza cambios. */
+    @Transactional
     Pedido cambiarEstado(Long id, String estadoNuevo, String rol) {
         if (!ORDER_STATES.contains(estadoNuevo)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Estado inválido");
@@ -355,6 +356,14 @@ class AppService {
 
         if (!permitido) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Transición no permitida para el rol");
+        }
+
+        if (!pedido.estado.equals(estadoNuevo)) {
+            if (!pedido.estado.equals("cancelado") && estadoNuevo.equals("cancelado")) {
+                devolverStock(pedido);
+            } else if (pedido.estado.equals("cancelado") && !estadoNuevo.equals("cancelado")) {
+                reservarStock(pedido);
+            }
         }
         pedido.estado = estadoNuevo;
         pedido.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
@@ -401,6 +410,49 @@ class AppService {
                     HttpStatus.CONFLICT,
                     "Stock insuficiente para " + producto.nombre + ". Disponibles: " + producto.stock);
         }
+    }
+
+    /** Devuelve al inventario productos de un pedido que acaba de cancelarse. */
+    private void devolverStock(Pedido pedido) {
+        Map<Long, Integer> cantidades = cantidadesDePedido(pedido);
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            menu.bloquearPorId(entrada.getKey()).ifPresent(producto -> {
+                try {
+                    producto.stock = Math.addExact(producto.stock, entrada.getValue());
+                } catch (ArithmeticException exception) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "El stock supera el límite permitido");
+                }
+                producto.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
+            });
+        }
+    }
+
+    /** Reserva nuevamente las unidades si Admin reactiva un pedido cancelado. */
+    private void reservarStock(Pedido pedido) {
+        Map<Long, Integer> cantidades = cantidadesDePedido(pedido);
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = menu.bloquearPorId(entrada.getKey())
+                    .filter(actual -> !actual.eliminado)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.CONFLICT, "Un producto del pedido ya no está disponible"));
+            validarStock(producto, entrada.getValue());
+            producto.stock -= entrada.getValue();
+            producto.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
+        }
+    }
+
+    private Map<Long, Integer> cantidadesDePedido(Pedido pedido) {
+        Map<Long, Integer> cantidades = new TreeMap<>();
+        try {
+            for (ItemPedido item : pedido.items_pedido) {
+                if (item.idProd != null) {
+                    cantidades.merge(item.idProd, item.cant, Math::addExact);
+                }
+            }
+        } catch (ArithmeticException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La cantidad del pedido supera el límite permitido");
+        }
+        return cantidades;
     }
 
     private Producto productoDisponible(Long id) {
