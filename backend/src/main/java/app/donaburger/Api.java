@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -24,10 +25,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /* Los DTOs definen el contrato HTTP sin exponer las entidades JPA. */
 record LoginRequest(@NotBlank String rol, @NotBlank String pin) {}
-record LoginResponse(String rol, String token) {}
+record LoginResponse(String rol, String token, OffsetDateTime vence) {}
+record SessionResponse(String rol, OffsetDateTime vence) {}
 record MenuRequest(
         @NotBlank(message = "Escribe el nombre del producto") String nombre,
         @NotNull(message = "Escribe un precio") @PositiveOrZero(message = "El precio no puede ser negativo") Integer precio,
@@ -70,7 +73,11 @@ class ApiErrorHandler {
 @Service
 class AuthService {
     private static final Set<String> ROLES = Set.of("mostrador", "cocina", "admin");
+    private static final long SESSION_HOURS = 8;
     private final UsuarioRepo usuarios;
+    private final Map<String, SesionActiva> sesiones = new ConcurrentHashMap<>();
+
+    private record SesionActiva(String rol, OffsetDateTime vence) {}
 
     AuthService(UsuarioRepo usuarios) {
         this.usuarios = usuarios;
@@ -84,8 +91,49 @@ class AuthService {
         Usuario usuario = usuarios.findByRolAndPinAndActivoTrue(request.rol(), request.pin())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "PIN incorrecto"));
 
-        // Sesión demostrativa. La validación formal del token queda como tarea del equipo.
-        return new LoginResponse(usuario.rol, java.util.UUID.randomUUID().toString());
+        OffsetDateTime ahora = OffsetDateTime.now(ZoneOffset.UTC);
+        sesiones.entrySet().removeIf(entrada -> !entrada.getValue().vence().isAfter(ahora));
+        OffsetDateTime vence = ahora.plusHours(SESSION_HOURS);
+        String token = java.util.UUID.randomUUID().toString();
+        sesiones.put(token, new SesionActiva(usuario.rol, vence));
+        return new LoginResponse(usuario.rol, token, vence);
+    }
+
+    SessionResponse validarSesion(String authorization) {
+        SesionActiva sesion = buscarSesion(authorization);
+        return new SessionResponse(sesion.rol(), sesion.vence());
+    }
+
+    String validarToken(String authorization) {
+        return buscarSesion(authorization).rol();
+    }
+
+    void cerrarSesion(String authorization) {
+        sesiones.remove(extraerToken(authorization));
+    }
+
+    private SesionActiva buscarSesion(String authorization) {
+        String token = extraerToken(authorization);
+        SesionActiva sesion = sesiones.get(token);
+        if (sesion == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión no existe o ya fue cerrada");
+        }
+        if (!sesion.vence().isAfter(OffsetDateTime.now(ZoneOffset.UTC))) {
+            sesiones.remove(token, sesion);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión expiró; inicia sesión de nuevo");
+        }
+        return sesion;
+    }
+
+    private String extraerToken(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Falta un token de sesión válido");
+        }
+        String token = authorization.substring("Bearer ".length()).trim();
+        if (token.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Falta un token de sesión válido");
+        }
+        return token;
     }
 }
 
@@ -98,10 +146,20 @@ class AuthController {
         this.authService = authService;
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 4] Guardar el token con rol y expiración, validarlo en cada petición y revocarlo al cerrar sesión. No aceptar X-Role sin token válido.
     @PostMapping("/login")
     LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    @GetMapping("/session")
+    SessionResponse session(@RequestHeader("Authorization") String authorization) {
+        return authService.validarSesion(authorization);
+    }
+
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void logout(@RequestHeader("Authorization") String authorization) {
+        authService.cerrarSesion(authorization);
     }
 }
 
@@ -396,76 +454,81 @@ class AppService {
 @RestController
 @RequestMapping("/api")
 class ApiController {
-    private static final Set<String> ROLES = Set.of("mostrador", "cocina", "admin");
     private final AppService service;
+    private final AuthService authService;
 
-    ApiController(AppService service) {
+    ApiController(AppService service, AuthService authService) {
         this.service = service;
+        this.authService = authService;
     }
 
     @GetMapping("/menu")
-    List<Producto> menu() {
+    List<Producto> menu(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarMenu();
     }
 
     @GetMapping("/menu/tipos")
-    List<String> tiposMenu() {
+    List<String> tiposMenu(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarTiposMenu();
     }
 
     @GetMapping("/menu/cambios")
-    List<GrupoCambios> cambiosPermitidos() {
+    List<GrupoCambios> cambiosPermitidos(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarCambios();
     }
 
     @GetMapping("/pedidos/destinos")
-    List<String> destinosRapidos() {
+    List<String> destinosRapidos(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarDestinosRapidos();
     }
 
     /** Las métricas son información administrativa y se calculan en el servicio. */
     @GetMapping("/admin/estadisticas")
-    EstadisticasResponse estadisticas(@RequestHeader("X-Role") String rol) {
-        exigirAdmin(rol);
+    EstadisticasResponse estadisticas(@RequestHeader("Authorization") String authorization) {
+        exigirAdmin(authorization);
         return service.obtenerEstadisticas();
     }
 
     @PostMapping("/menu")
-    Producto crearProducto(@RequestHeader("X-Role") String rol, @Valid @RequestBody MenuRequest request) {
-        exigirAdmin(rol);
+    Producto crearProducto(@RequestHeader("Authorization") String authorization, @Valid @RequestBody MenuRequest request) {
+        exigirAdmin(authorization);
         return service.guardarProducto(null, request);
     }
 
     @PutMapping("/menu/{id}")
     Producto editarProducto(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @PathVariable Long id,
             @Valid @RequestBody MenuRequest request) {
-        exigirAdmin(rol);
+        exigirAdmin(authorization);
         return service.guardarProducto(id, request);
     }
 
     @DeleteMapping("/menu/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void eliminarProducto(@RequestHeader("X-Role") String rol, @PathVariable Long id) {
-        exigirAdmin(rol);
+    void eliminarProducto(@RequestHeader("Authorization") String authorization, @PathVariable Long id) {
+        exigirAdmin(authorization);
         service.eliminarProducto(id);
     }
 
     @PostMapping("/pedidos/cotizar")
     CotizacionResponse cotizar(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody CotizarRequest request) {
-        exigirRol(rol);
+        exigirRol(authorization);
         return service.cotizar(request.items());
     }
 
     @PostMapping("/pedidos")
     @ResponseStatus(HttpStatus.CREATED)
     Pedido crearPedido(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody PedidoRequest request) {
-        if (!Set.of("mostrador", "admin").contains(exigirRol(rol))) {
+        if (!Set.of("mostrador", "admin").contains(exigirRol(authorization))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No autorizado para crear pedidos");
         }
         return service.crearPedido(request);
@@ -473,34 +536,31 @@ class ApiController {
 
     @GetMapping("/pedidos")
     List<Pedido> pedidos(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @RequestParam(required = false) String estado,
             @RequestParam(defaultValue = "false") boolean hoy,
             @RequestParam(required = false) LocalDate desde,
             @RequestParam(required = false) LocalDate hasta) {
-        exigirRol(rol);
+        exigirRol(authorization);
         return service.listarPedidos(estado, hoy, desde, hasta);
     }
 
     @PatchMapping("/pedidos/{id}/estado")
     Pedido cambiarEstado(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @PathVariable Long id,
             @Valid @RequestBody EstadoRequest request) {
-        return service.cambiarEstado(id, request.estado(), exigirRol(rol));
+        return service.cambiarEstado(id, request.estado(), exigirRol(authorization));
     }
 
-    private void exigirAdmin(String rol) {
-        if (!"admin".equals(exigirRol(rol))) {
+    private void exigirAdmin(String authorization) {
+        if (!"admin".equals(exigirRol(authorization))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo admin puede gestionar el menú");
         }
     }
 
-    private String exigirRol(String rol) {
-        if (!ROLES.contains(rol)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Inicia sesión para continuar");
-        }
-        return rol;
+    private String exigirRol(String authorization) {
+        return authService.validarToken(authorization);
     }
 }
 
