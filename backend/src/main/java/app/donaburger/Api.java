@@ -30,6 +30,7 @@ record LoginResponse(String rol, String token) {}
 record MenuRequest(
         @NotBlank(message = "Escribe el nombre del producto") String nombre,
         @NotNull(message = "Escribe un precio") @PositiveOrZero(message = "El precio no puede ser negativo") Integer precio,
+        @NotNull(message = "Indica el stock disponible") @PositiveOrZero(message = "El stock no puede ser negativo") Integer stock,
         String emo,
         @NotBlank(message = "Selecciona un tipo de producto") String tipo) {}
 record ItemRequest(
@@ -158,6 +159,7 @@ class AppService {
 
         producto.nombre = request.nombre().trim();
         producto.precio = request.precio();
+        producto.stock = request.stock();
         producto.emo = request.emo() == null || request.emo().isBlank() ? "🍽️" : request.emo().trim();
         producto.tipo = request.tipo();
         producto.actualizado = OffsetDateTime.now();

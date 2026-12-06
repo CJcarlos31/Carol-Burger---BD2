@@ -205,10 +205,11 @@ function pintarProductos() {
   $('rejilla-productos').innerHTML = menu.map(p => {
     const enCarrito = carrito.filter(i => i.idProd === p.id).reduce((s, i) => s + i.cant, 0);
     return `
-      <button class="producto" onclick="agregar(${p.id})">
+      <button class="producto" onclick="agregar(${p.id})" ${p.stock <= 0 ? 'disabled' : ''}>
         <span class="nom"><span>${esc(p.emo)}</span> ${esc(p.nombre)}</span>
         <span class="fila">
           <span class="precio">${pesos(p.precio)}</span>
+          <span class="stock-producto">${p.stock > 0 ? `${p.stock} disponibles` : 'Agotado'}</span>
           ${enCarrito ? `<span class="cuenta">${enCarrito}</span>` : `<span class="mas">+ Agregar</span>`}
         </span>
       </button>`;
@@ -448,6 +449,7 @@ function pintarMenuAdmin() {
     <li class="fila-menu" data-id="${p.id}">
       <span class="fila-menu-emo" aria-hidden="true">${esc(p.emo)}</span>
       <span class="fila-menu-nombre">${esc(p.nombre)}</span>
+      <span class="fila-menu-stock">Stock: ${p.stock}</span>
       <span class="fila-menu-precio">${pesos(p.precio)}</span>
       <div class="fila-menu-acciones">
         <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar ${esc(p.nombre)}">✏️ Cambiar</button>
@@ -462,6 +464,8 @@ function dialogoProducto(id) {
     `<input id="f-nombre" class="campo" placeholder="Nombre" maxlength="60" value="${esc(p ? p.nombre : '')}">
      <div style="height:.6rem"></div>
      <input id="f-precio" class="campo" type="number" min="0" step="500" placeholder="Precio en COP" value="${p ? p.precio : ''}">
+     <div style="height:.6rem"></div>
+     <input id="f-stock" class="campo" type="number" min="0" step="1" placeholder="Unidades disponibles" value="${p ? p.stock : 100}" required>
      <div style="height:.6rem"></div>
      <input id="f-emo" class="campo" placeholder="Emoji (ej: 🍔)" maxlength="4" value="${esc(p ? p.emo : '')}">
      <div style="height:.6rem"></div>
@@ -478,6 +482,7 @@ async function guardarProducto(id) {
   const datos = {
     nombre: $('f-nombre').value,
     precio: parseInt($('f-precio').value, 10),
+    stock: parseInt($('f-stock').value, 10),
     emo: $('f-emo').value,
     tipo: $('f-tipo').value
   };

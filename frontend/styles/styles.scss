@@ -333,8 +333,10 @@ select.campo {
   .nom { font-weight: 700; font-size: 1.2rem; line-height: 1.2; }
   .fila { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
   .precio { font-size: 1.05rem; color: var(--tinta-suave); font-weight: 700; }
+  .stock-producto { color: var(--tinta-suave); font-size: .85rem; font-weight: 700; text-align: center; }
   .mas { background: var(--mostaza); border: 2px solid var(--tinta); border-radius: 10px; padding: .25rem .7rem; font-weight: 700; font-size: 1.05rem; }
   .cuenta { background: var(--lechuga); color: #fff; border-radius: 999px; padding: .15rem .7rem; font-weight: 700; }
+  &:disabled { cursor: not-allowed; opacity: .65; }
 }
 
 .comanda {
@@ -551,8 +553,8 @@ $menu-quitar-texto: #8E1116;
 
 .fila-menu {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  grid-template-areas: "emo nombre precio acciones";
+  grid-template-columns: auto 1fr auto auto auto;
+  grid-template-areas: "emo nombre stock precio acciones";
   align-items: center;
   column-gap: .85rem;
   padding: .8rem 1rem;
@@ -595,6 +597,14 @@ $menu-quitar-texto: #8E1116;
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
+
+  &-stock {
+    grid-area: stock;
+    color: var(--tinta-suave);
+    font-size: .9rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
  
   &-acciones {
     grid-area: acciones;
@@ -606,6 +616,7 @@ $menu-quitar-texto: #8E1116;
     grid-template-columns: auto 1fr;
     grid-template-areas:
       "emo nombre"
+      "emo stock"
       "emo precio"
       "acciones acciones";
     row-gap: .35rem;
@@ -614,6 +625,8 @@ $menu-quitar-texto: #8E1116;
       justify-self: start;
       min-width: 0;
     }
+
+    &-stock { align-self: end; }
  
     &-acciones {
       display: grid;

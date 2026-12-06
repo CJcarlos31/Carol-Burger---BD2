@@ -357,6 +357,16 @@ select.campo {
   color: var(--tinta-suave);
   font-weight: 700;
 }
+.producto .stock-producto {
+  color: var(--tinta-suave);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+}
+.producto:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
 .producto .mas {
   background: var(--mostaza);
   border: 2px solid var(--tinta);
@@ -655,8 +665,8 @@ select.campo {
 
 .fila-menu {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  grid-template-areas: "emo nombre precio acciones";
+  grid-template-columns: auto 1fr auto auto auto;
+  grid-template-areas: "emo nombre stock precio acciones";
   align-items: center;
   -moz-column-gap: 0.85rem;
        column-gap: 0.85rem;
@@ -698,6 +708,13 @@ select.campo {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.fila-menu-stock {
+  grid-area: stock;
+  color: var(--tinta-suave);
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .fila-menu-acciones {
   grid-area: acciones;
   display: flex;
@@ -706,12 +723,15 @@ select.campo {
 @media (max-width: 720px) {
   .fila-menu {
     grid-template-columns: auto 1fr;
-    grid-template-areas: "emo nombre" "emo precio" "acciones acciones";
+    grid-template-areas: "emo nombre" "emo stock" "emo precio" "acciones acciones";
     row-gap: 0.35rem;
   }
   .fila-menu-precio {
     justify-self: start;
     min-width: 0;
+  }
+  .fila-menu-stock {
+    align-self: end;
   }
   .fila-menu-acciones {
     display: grid;

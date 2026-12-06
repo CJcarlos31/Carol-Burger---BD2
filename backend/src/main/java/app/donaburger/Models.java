@@ -49,6 +49,7 @@ class Producto {
 
     public String nombre;
     public Integer precio;
+    public Integer stock;
     public String emo;
     public String tipo;
     public boolean eliminado;
