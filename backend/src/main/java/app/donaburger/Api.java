@@ -44,6 +44,7 @@ record EstadoRequest(@NotBlank(message = "Indica el estado") String estado) {}
 record GrupoCambios(String titulo, String emo, List<String> tipos, List<String> opciones) {}
 record CotizacionItem(Long id_prod, String nombre, Integer precio, Integer cant, List<String> notas) {}
 record CotizacionResponse(Integer total, List<CotizacionItem> items) {}
+record EstadisticasResponse(Long ventas, Long entregados, Double promedio, String masVendido) {}
 
 /* Devuelve los errores esperados de la API con un mensaje JSON uniforme. */
 @RestControllerAdvice
@@ -261,7 +262,27 @@ class AppService {
         return pedidos.save(pedido);
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 1] Calcular ventas entregadas, cantidad y promedio de tickets, y producto más vendido para hoy. Excluir cancelados y devolver un DTO de estadísticas.
+    /** Calcula las métricas del día usando consultas JPA y la zona horaria del restaurante. */
+    @Transactional(readOnly = true)
+    EstadisticasResponse obtenerEstadisticas() {
+        OffsetDateTime inicio = LocalDate.now(RESTAURANT_ZONE)
+                .atStartOfDay(RESTAURANT_ZONE)
+                .toOffsetDateTime();
+        OffsetDateTime fin = inicio.plusDays(1);
+
+        ResumenVentasProjection resumen = pedidos.resumirVentasEntregadas(inicio, fin);
+        String masVendido = pedidos.productosMasVendidosEntregados(inicio, fin)
+                .stream()
+                .findFirst()
+                .orElse("Sin ventas");
+
+        return new EstadisticasResponse(
+                resumen.getVentas(),
+                resumen.getEntregados(),
+                resumen.getPromedio(),
+                masVendido);
+    }
+
     // TODO: [TAREA PARA COMPAÑERO 3] Añadir stock/disponibilidad en Producto y descontarlo en esta transacción; rechazar pedidos que excedan existencias.
 
     private Producto productoDisponible(Long id) {

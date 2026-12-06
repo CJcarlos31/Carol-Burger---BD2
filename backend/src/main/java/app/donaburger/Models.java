@@ -126,4 +126,40 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
             where (creado at time zone 'America/Bogota')::date = :hoy
             """, nativeQuery = true)
     int maxTurnoHoy(@Param("hoy") java.sql.Date hoy);
+
+    /** Resume únicamente pedidos entregados dentro del rango horario de Bogotá. */
+    @Query("""
+            select coalesce(sum(p.total), 0) as ventas,
+                   count(p) as entregados,
+                   coalesce(avg(p.total), 0) as promedio
+            from Pedido p
+            where p.estado = 'entregado'
+              and p.creado >= :inicio
+              and p.creado < :fin
+            """)
+    ResumenVentasProjection resumirVentasEntregadas(
+            @Param("inicio") OffsetDateTime inicio,
+            @Param("fin") OffsetDateTime fin);
+
+    /** Ordena por unidades vendidas y usa el nombre para resolver empates. */
+    @Query("""
+            select item.nombre
+            from ItemPedido item
+            join item.pedido pedido
+            where pedido.estado = 'entregado'
+              and pedido.creado >= :inicio
+              and pedido.creado < :fin
+            group by item.nombre
+            order by sum(item.cant) desc, item.nombre asc
+            """)
+    List<String> productosMasVendidosEntregados(
+            @Param("inicio") OffsetDateTime inicio,
+            @Param("fin") OffsetDateTime fin);
+}
+
+/** Resultado agregado de ventas; los alias corresponden a los nombres de estos getters. */
+interface ResumenVentasProjection {
+    Long getVentas();
+    Long getEntregados();
+    Double getPromedio();
 }
