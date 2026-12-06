@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 /* Los DTOs definen el contrato HTTP sin exponer las entidades JPA. */
 record LoginRequest(@NotBlank String rol, @NotBlank String pin) {}
@@ -203,11 +204,19 @@ class AppService {
     /** Cotiza con precios consultados en PostgreSQL; el navegador nunca envía precios. */
     @Transactional(readOnly = true)
     CotizacionResponse cotizar(List<ItemRequest> itemsSolicitados) {
+        Map<Long, Integer> cantidades = totalizarCantidades(itemsSolicitados);
+        Map<Long, Producto> productos = new java.util.HashMap<>();
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = productoDisponible(entrada.getKey());
+            validarStock(producto, entrada.getValue());
+            productos.put(producto.id, producto);
+        }
+
         List<CotizacionItem> itemsCotizados = new ArrayList<>();
         int total = 0;
 
         for (ItemRequest solicitado : itemsSolicitados) {
-            Producto producto = productoDisponible(solicitado.id_prod());
+            Producto producto = productos.get(solicitado.id_prod());
             List<String> notas = normalizarNotas(producto.tipo, solicitado.notas());
             total = Math.addExact(total, Math.multiplyExact(producto.precio, solicitado.cant()));
             itemsCotizados.add(new CotizacionItem(
@@ -219,7 +228,28 @@ class AppService {
     /** Crea el pedido y sus productos en una transacción con precios y turno calculados en Java. */
     @Transactional
     Pedido crearPedido(PedidoRequest request) {
+        // Bloquea en orden de ID para que dos pedidos simultáneos no vendan las mismas unidades.
+        Map<Long, Integer> cantidades = totalizarCantidades(request.items());
+        Map<Long, Producto> productosBloqueados = new java.util.HashMap<>();
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = menu.bloquearPorId(entrada.getKey())
+                    .filter(actual -> !actual.eliminado)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.CONFLICT, "Un producto del pedido ya no está disponible"));
+            validarStock(producto, entrada.getValue());
+            productosBloqueados.put(producto.id, producto);
+        }
+
         CotizacionResponse cotizacion = cotizar(request.items());
+
+        // Se descuenta solo después de validar todas las líneas; si algo falla, la transacción revierte.
+        OffsetDateTime ahora = OffsetDateTime.now(RESTAURANT_ZONE);
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = productosBloqueados.get(entrada.getKey());
+            producto.stock -= entrada.getValue();
+            producto.actualizado = ahora;
+        }
+        menu.saveAll(productosBloqueados.values());
 
         // Bloquea una fila estable para que dos solicitudes no reciban el mismo turno.
         if (pedidos.bloquearTurno().isEmpty()) {
@@ -294,7 +324,26 @@ class AppService {
                 masVendido);
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 3] Añadir stock/disponibilidad en Producto y descontarlo en esta transacción; rechazar pedidos que excedan existencias.
+    /** Suma artículos repetidos antes de comparar contra el inventario disponible. */
+    private Map<Long, Integer> totalizarCantidades(List<ItemRequest> items) {
+        Map<Long, Integer> cantidades = new TreeMap<>();
+        try {
+            for (ItemRequest item : items) {
+                cantidades.merge(item.id_prod(), item.cant(), Math::addExact);
+            }
+        } catch (ArithmeticException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La cantidad solicitada es demasiado grande");
+        }
+        return cantidades;
+    }
+
+    private void validarStock(Producto producto, int cantidad) {
+        if (producto.stock < cantidad) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Stock insuficiente para " + producto.nombre + ". Disponibles: " + producto.stock);
+        }
+    }
 
     private Producto productoDisponible(Long id) {
         return menu.findById(id)

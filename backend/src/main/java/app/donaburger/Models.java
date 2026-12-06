@@ -107,6 +107,11 @@ interface UsuarioRepo extends JpaRepository<Usuario, Long> {
 
 interface MenuRepo extends JpaRepository<Producto, Long> {
     List<Producto> findByEliminadoFalseOrderByIdAsc();
+
+    // Serializa la venta del mismo producto para impedir stock negativo en pedidos simultáneos.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select producto from Producto producto where producto.id = :id")
+    Optional<Producto> bloquearPorId(@Param("id") Long id);
 }
 
 interface PedidoRepo extends JpaRepository<Pedido, Long> {
