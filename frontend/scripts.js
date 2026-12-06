@@ -1,12 +1,22 @@
 const API = 'http://localhost:8080/api';
 // El navegador administra la interacción y la vista; el backend valida y calcula los datos del negocio.
-const sesion = () => sessionStorage.getItem('rol');
+const tokenSesion = () => sessionStorage.getItem('token');
+function limpiarSesion() {
+  sessionStorage.removeItem('rol');
+  sessionStorage.removeItem('token');
+  sessionStorage.removeItem('vence');
+}
+
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (sesion()) headers['X-Role'] = sesion();
+  if (tokenSesion()) headers.Authorization = `Bearer ${tokenSesion()}`;
   const response = await fetch(`${API}${path}`, { ...options, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    if (response.status === 401 && !['/auth/login', '/auth/session', '/auth/logout'].includes(path)) {
+      limpiarSesion();
+      window.location.href = 'login.html';
+    }
     throw new Error(body.message || `Error HTTP ${response.status}`);
   }
   return response.status === 204 ? null : response.json();
@@ -45,8 +55,19 @@ function actualizarPlaceholderPin() {
 }
 
 async function obtenerRol() {
-  // TODO: [TAREA PARA COMPAÑERO 4] Enviar el token guardado en sessionStorage a un endpoint de validación y devolver el rol solo si sigue vigente; si expira, borrar sesión y redirigir al login.
-  return sesion();
+  if (!tokenSesion()) {
+    limpiarSesion();
+    return null;
+  }
+  try {
+    const respuesta = await api('/auth/session');
+    sessionStorage.setItem('rol', respuesta.rol);
+    sessionStorage.setItem('vence', respuesta.vence);
+    return respuesta.rol;
+  } catch {
+    limpiarSesion();
+    return null;
+  }
 }
 
 async function procesarLogin(e) {
@@ -55,9 +76,25 @@ async function procesarLogin(e) {
   const pin = $('campo-pin').value.trim();
   const reintentar = `<button class="btn btn-papel" onclick="cerrarDialogo()">Intentar de nuevo</button>`;
 
-  try { await api('/auth/login', { method: 'POST', body: JSON.stringify({ rol, pin }) }); sessionStorage.setItem('rol', rol); }
+  try {
+    const respuesta = await api('/auth/login', { method: 'POST', body: JSON.stringify({ rol, pin }) });
+    sessionStorage.setItem('rol', respuesta.rol);
+    sessionStorage.setItem('token', respuesta.token);
+    sessionStorage.setItem('vence', respuesta.vence);
+  }
   catch (error) { abrirDialogo('Acceso Denegado', error.message, reintentar); return; }
   window.location.href = rol === 'mostrador' ? 'mostrador.html' : rol === 'cocina' ? 'cocina.html' : 'admin.html';
+}
+
+async function cerrarSesion() {
+  try {
+    if (tokenSesion()) await api('/auth/logout', { method: 'POST' });
+  } catch {
+    // Aunque la API no responda, se elimina la credencial del navegador.
+  } finally {
+    limpiarSesion();
+    window.location.href = 'login.html';
+  }
 }
 
 /* ---------------------------------------------------------------
@@ -205,10 +242,11 @@ function pintarProductos() {
   $('rejilla-productos').innerHTML = menu.map(p => {
     const enCarrito = carrito.filter(i => i.idProd === p.id).reduce((s, i) => s + i.cant, 0);
     return `
-      <button class="producto" onclick="agregar(${p.id})">
+      <button class="producto" onclick="agregar(${p.id})" ${p.stock <= 0 ? 'disabled' : ''}>
         <span class="nom"><span>${esc(p.emo)}</span> ${esc(p.nombre)}</span>
         <span class="fila">
           <span class="precio">${pesos(p.precio)}</span>
+          <span class="stock-producto">${p.stock > 0 ? `${p.stock} disponibles` : 'Agotado'}</span>
           ${enCarrito ? `<span class="cuenta">${enCarrito}</span>` : `<span class="mas">+ Agregar</span>`}
         </span>
       </button>`;
@@ -218,6 +256,11 @@ function pintarProductos() {
 function agregar(idProd) {
   const p = menu.find(x => x.id === idProd);
   if (!p) return;
+  const cantidadActual = carrito.filter(item => item.idProd === idProd).reduce((total, item) => total + item.cant, 0);
+  if (cantidadActual >= p.stock) {
+    mostrarAviso(`No hay más unidades disponibles de ${p.nombre}.`);
+    return;
+  }
   const existente = carrito.find(i => i.idProd === idProd && i.notas.length === 0);
   if (existente) existente.cant++;
   else carrito.push({ idProd, cant: 1, notas: [] });
@@ -226,6 +269,12 @@ function agregar(idProd) {
 }
 
 function cambiarCantidad(idx, delta) {
+  const producto = menu.find(item => item.id === carrito[idx].idProd);
+  const cantidadActual = carrito.filter(item => item.idProd === carrito[idx].idProd).reduce((total, item) => total + item.cant, 0);
+  if (delta > 0 && producto && cantidadActual + delta > producto.stock) {
+    mostrarAviso(`Solo quedan ${producto.stock} unidades de ${producto.nombre}.`);
+    return;
+  }
   carrito[idx].cant += delta;
   if (carrito[idx].cant <= 0) carrito.splice(idx, 1);
   pintarProductos();
@@ -448,6 +497,7 @@ function pintarMenuAdmin() {
     <li class="fila-menu" data-id="${p.id}">
       <span class="fila-menu-emo" aria-hidden="true">${esc(p.emo)}</span>
       <span class="fila-menu-nombre">${esc(p.nombre)}</span>
+      <span class="fila-menu-stock">Stock: ${p.stock}</span>
       <span class="fila-menu-precio">${pesos(p.precio)}</span>
       <div class="fila-menu-acciones">
         <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar ${esc(p.nombre)}">✏️ Cambiar</button>
@@ -462,6 +512,8 @@ function dialogoProducto(id) {
     `<input id="f-nombre" class="campo" placeholder="Nombre" maxlength="60" value="${esc(p ? p.nombre : '')}">
      <div style="height:.6rem"></div>
      <input id="f-precio" class="campo" type="number" min="0" step="500" placeholder="Precio en COP" value="${p ? p.precio : ''}">
+     <div style="height:.6rem"></div>
+     <input id="f-stock" class="campo" type="number" min="0" step="1" placeholder="Unidades disponibles" value="${p ? p.stock : 100}" required>
      <div style="height:.6rem"></div>
      <input id="f-emo" class="campo" placeholder="Emoji (ej: 🍔)" maxlength="4" value="${esc(p ? p.emo : '')}">
      <div style="height:.6rem"></div>
@@ -478,6 +530,7 @@ async function guardarProducto(id) {
   const datos = {
     nombre: $('f-nombre').value,
     precio: parseInt($('f-precio').value, 10),
+    stock: parseInt($('f-stock').value, 10),
     emo: $('f-emo').value,
     tipo: $('f-tipo').value
   };
@@ -615,7 +668,7 @@ function avisarPedidoNuevo() {
    --------------------------------------------------------------- */
 (async function iniciar() {
   // En el login siempre se parte sin sesión (los links "Salir" llevan aquí)
-  if ($('form-login')) { sessionStorage.removeItem('rol'); return; }
+  if ($('form-login')) { limpiarSesion(); return; }
 
   const rol = await obtenerRol();
   const requerido = $('panel-nuevo') ? 'mostrador' : $('lista-cocina') ? 'cocina' : $('lista-menu') ? 'admin' : null;
