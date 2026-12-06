@@ -125,13 +125,15 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
     @Query("""
             select distinct pedido
             from Pedido pedido
-            where (:inicio is null or pedido.creado >= :inicio)
-              and (:finExclusivo is null or pedido.creado < :finExclusivo)
+            where (:filtrarDesde = false or pedido.creado >= :inicio)
+              and (:filtrarHasta = false or pedido.creado < :finExclusivo)
               and pedido.estado in :estados
             order by pedido.creado asc
             """)
     List<Pedido> buscarHistorial(
+            @Param("filtrarDesde") boolean filtrarDesde,
             @Param("inicio") OffsetDateTime inicio,
+            @Param("filtrarHasta") boolean filtrarHasta,
             @Param("finExclusivo") OffsetDateTime finExclusivo,
             @Param("estados") Collection<String> estados);
 
