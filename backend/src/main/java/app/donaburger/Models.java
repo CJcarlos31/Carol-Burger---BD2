@@ -115,6 +115,20 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
 
     List<Pedido> findByCreadoGreaterThanEqualOrderByCreadoDesc(OffsetDateTime desde);
 
+    /** Aplica los rangos de fecha y estados enviados por la vista de historial. */
+    @Query("""
+            select distinct pedido
+            from Pedido pedido
+            where (:inicio is null or pedido.creado >= :inicio)
+              and (:finExclusivo is null or pedido.creado < :finExclusivo)
+              and pedido.estado in :estados
+            order by pedido.creado asc
+            """)
+    List<Pedido> buscarHistorial(
+            @Param("inicio") OffsetDateTime inicio,
+            @Param("finExclusivo") OffsetDateTime finExclusivo,
+            @Param("estados") Collection<String> estados);
+
     // Bloquea la fila del usuario admin semilla mientras Java asigna el turno diario.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select usuario from Usuario usuario where usuario.rol = 'admin'")

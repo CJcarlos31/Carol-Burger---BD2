@@ -171,22 +171,31 @@ class AppService {
         menu.save(producto);
     }
 
-    List<Pedido> listarPedidos(String estado, boolean hoy) {
-        if (hoy) {
-            OffsetDateTime inicio = LocalDate.now(RESTAURANT_ZONE)
-                    .atStartOfDay(RESTAURANT_ZONE)
-                    .toOffsetDateTime();
-            return pedidos.findByCreadoGreaterThanEqualOrderByCreadoDesc(inicio);
+    List<Pedido> listarPedidos(String estado, boolean hoy, LocalDate desde, LocalDate hasta) {
+        if (hoy && (desde != null || hasta != null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Usa hoy o un rango de fechas, no ambos");
+        }
+        if (desde != null && hasta != null && desde.isAfter(hasta)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha inicial no puede ser posterior a la fecha final");
         }
 
-        if (estado != null && !estado.isBlank()) {
-            List<String> estadosSolicitados = List.of(estado.split(","));
-            if (!ORDER_STATES.containsAll(estadosSolicitados)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
-            }
-            return pedidos.findByEstadoInOrderByCreadoAsc(estadosSolicitados);
+        OffsetDateTime inicio = hoy
+                ? LocalDate.now(RESTAURANT_ZONE).atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime()
+                : desde == null ? null : desde.atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime();
+        OffsetDateTime finExclusivo = hoy
+                ? inicio.plusDays(1)
+                : hasta == null ? null : hasta.plusDays(1).atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime();
+
+        List<String> estadosSolicitados = estado == null || estado.isBlank()
+                ? new ArrayList<>(ORDER_STATES)
+                : java.util.Arrays.stream(estado.split(","))
+                        .map(String::trim)
+                        .toList();
+        if (estadosSolicitados.isEmpty() || !ORDER_STATES.containsAll(estadosSolicitados)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
         }
-        return pedidos.findAllByOrderByCreadoAsc();
+
+        return pedidos.buscarHistorial(inicio, finExclusivo, estadosSolicitados);
     }
 
     /** Cotiza con precios consultados en PostgreSQL; el navegador nunca envía precios. */
