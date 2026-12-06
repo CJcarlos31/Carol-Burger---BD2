@@ -363,7 +363,12 @@ class ApiController {
         return service.listarDestinosRapidos();
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 1] Agregar GET /api/admin/estadisticas protegido para admin y conectar el DTO de métricas de AppService.
+    /** Las métricas son información administrativa y se calculan en el servicio. */
+    @GetMapping("/admin/estadisticas")
+    EstadisticasResponse estadisticas(@RequestHeader("X-Role") String rol) {
+        exigirAdmin(rol);
+        return service.obtenerEstadisticas();
+    }
 
     @PostMapping("/menu")
     Producto crearProducto(@RequestHeader("X-Role") String rol, @Valid @RequestBody MenuRequest request) {
