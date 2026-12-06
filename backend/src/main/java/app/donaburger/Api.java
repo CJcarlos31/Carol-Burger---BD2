@@ -256,7 +256,7 @@ class AppService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
         }
 
-        return pedidos.buscarHistorial(inicio, finExclusivo, estadosSolicitados);
+        return pedidos.buscarHistorial(inicio != null, inicio, finExclusivo != null, finExclusivo, estadosSolicitados);
     }
 
     /** Cotiza con precios consultados en PostgreSQL; el navegador nunca envía precios. */
