@@ -676,6 +676,12 @@ select.campo {
   border-radius: var(--r);
   box-shadow: var(--sombra);
 }
+.fila-menu-vacia {
+  display: block;
+  color: var(--tinta-suave);
+  font-weight: 700;
+  text-align: center;
+}
 .fila-menu-emo {
   grid-area: emo;
   display: grid;

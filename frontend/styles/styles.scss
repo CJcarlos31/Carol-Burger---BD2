@@ -562,6 +562,13 @@ $menu-quitar-texto: #8E1116;
   border: 3px solid var(--tinta);
   border-radius: var(--r);
   box-shadow: var(--sombra);
+
+  &-vacia {
+    display: block;
+    color: var(--tinta-suave);
+    font-weight: 700;
+    text-align: center;
+  }
  
   &-emo {
     grid-area: emo;

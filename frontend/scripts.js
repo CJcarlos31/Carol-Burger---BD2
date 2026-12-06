@@ -37,6 +37,7 @@ let filtroEstado = 'todos';
 let textoBusqueda = '';
 let solicitudCotizacion = 0;
 let claveCotizacion = '';
+let ultimoErrorCarga = '';
 
 const $ = id => document.getElementById(id);
 const pesos = n => '$' + Number(n).toLocaleString('es-CO');
@@ -147,7 +148,17 @@ async function recargarTodo() {
   if ($('rejilla-productos') || $('lista-menu')) tareas.push(cargarMenu());
   if ($('lista-mostrador') || $('lista-cocina')) tareas.push(cargarPedidos());
   if ($('lista-menu')) tareas.push(cargarAdmin());
-  await Promise.all(tareas);
+
+  // Una respuesta fallida no debe impedir que se dibujen las secciones que sí cargaron.
+  const resultados = await Promise.allSettled(tareas);
+  const error = resultados.find(resultado => resultado.status === 'rejected')?.reason;
+  if (error) {
+    if (error.message !== ultimoErrorCarga) mostrarAviso(`No se pudieron cargar todos los datos: ${error.message}`);
+    ultimoErrorCarga = error.message;
+  } else {
+    ultimoErrorCarga = '';
+  }
+
   if ($('rejilla-productos')) { pintarProductos(); pintarComanda(); }
   if ($('lista-menu')) pintarMenuAdmin();
   pintarTiquetes();
@@ -493,6 +504,10 @@ function confirmarCancelar(id) {
    --------------------------------------------------------------- */
 function pintarMenuAdmin() {
   if (!$('lista-menu')) return;
+  if (menu.length === 0) {
+    $('lista-menu').innerHTML = '<li class="fila-menu fila-menu-vacia">No hay productos cargados. Puedes agregar uno nuevo.</li>';
+    return;
+  }
   $('lista-menu').innerHTML = menu.map(p => `
     <li class="fila-menu" data-id="${p.id}">
       <span class="fila-menu-emo" aria-hidden="true">${esc(p.emo)}</span>
@@ -521,7 +536,7 @@ function dialogoProducto(id) {
        ${tiposMenu.map(t => `<option value="${t}" ${p && p.tipo === t ? 'selected' : ''}>${t}</option>`).join('')}
      </select>
      <div style="height:.9rem"></div>
-     <button class="btn btn-verde btn-xl" onclick="guardarProducto(${id || 'null'})">Guardar</button>
+     <button type="button" class="btn btn-verde btn-xl" id="btn-guardar-producto" onclick="guardarProducto(${id || 'null'})">Guardar</button>
      <button class="btn btn-papel" onclick="cerrarDialogo()">Cancelar</button>`);
   if ($('f-nombre')) $('f-nombre').focus();
 }
@@ -535,12 +550,28 @@ async function guardarProducto(id) {
     tipo: $('f-tipo').value
   };
 
-  // El servidor normaliza y valida el producto; aquí solo se recogen los valores del formulario.
-  try { await api(id ? `/menu/${id}` : '/menu', { method: id ? 'PUT' : 'POST', body: JSON.stringify(datos) }); }
-  catch (error) { $('dlg-texto').textContent = error.message; return; }
-  cerrarDialogo();
-  await cargarMenu();
-  pintarMenuAdmin();
+  const boton = $('btn-guardar-producto');
+  if (boton) { boton.disabled = true; boton.textContent = 'Guardando…'; }
+
+  try {
+    // POST crea y PUT actualiza; el servidor valida y devuelve el producto persistido.
+    const guardado = await api(id ? `/menu/${id}` : '/menu', {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(datos)
+    });
+
+    if (id) menu = menu.map(producto => producto.id === id ? guardado : producto);
+    else menu.push(guardado);
+    menu.sort((a, b) => a.id - b.id);
+
+    cerrarDialogo();
+    pintarMenuAdmin();
+    mostrarAviso(id ? 'Producto actualizado correctamente.' : 'Producto agregado correctamente.');
+  } catch (error) {
+    $('dlg-texto').textContent = `No se pudo guardar el producto: ${error.message}`;
+  } finally {
+    if (boton?.isConnected) { boton.disabled = false; boton.textContent = 'Guardar'; }
+  }
 }
 
 function confirmarQuitar(id) {
@@ -677,8 +708,9 @@ function avisarPedidoNuevo() {
     return;
   }
 
-  await recargarTodo();
+  // Los botones quedan activos aunque alguna consulta inicial a la API falle.
   if ($('lista-menu')) iniciarAdmin();
+  await recargarTodo();
   pintarDestinos();
   suscribirTiempoReal();
 })();
