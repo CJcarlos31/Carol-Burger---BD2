@@ -139,3 +139,102 @@ Pensando en abrir capacidades estables para socios externos (kioscos de autoserv
   * Para garantizar alta disponibilidad (99.99%) o funcionamiento sin conexión, tendríamos que implementar réplicas de base de datos, balanceadores de carga, múltiples nodos de Spring Boot y motores de sincronización/resolución de conflictos en el navegador (como IndexedDB con colas de reintento).
   * Dado el contexto del negocio (un restaurante físico operando en red local) y el alcance académico del equipo, **sacrificamos la redundancia multi-nodo y el modo offline** a favor de la **Fiabilidad (consistencia fuerte de turnos y precios)** y la **Mantenibilidad**.
   * **Costo aceptado:** Si el servidor local donde corre Spring Boot o PostgreSQL se apaga o pierde red, el sistema deja de registrar pedidos temporalmente hasta que se reinicie el servicio local.
+
+---
+
+## Clase 04: Estilos y organización arquitectónica
+
+### 1. Estilos que utiliza el proyecto
+
+MenuDash combina estos estilos en su arquitectura actual:
+
+1. **Cliente-servidor:** las vistas web de Mostrador, Cocina y Administración envían solicitudes HTTP al backend, que responde con datos JSON. El backend concentra validaciones y reglas de negocio.
+2. **Arquitectura en capas (presentación, aplicación y persistencia):** la presentación está en `frontend/`; los controladores REST y servicios de aplicación están en `backend/src/main/java/app/donaburger/Api.java`; el acceso a datos, entidades JPA y repositorios están en `Models.java`; PostgreSQL persiste los datos definidos en `database/database.sql`. Las capas existen por responsabilidades, aunque actualmente controladores, servicios, DTOs y manejo de errores comparten `Api.java` y no están separados en paquetes/carpeta propios.
+3. **Monolito modular desplegable:** autenticación, menú, pedidos, estados y estadísticas forman parte de una sola aplicación Spring Boot y se ejecutan en un mismo proceso. Son módulos funcionales dentro del mismo backend, no microservicios desplegados de manera independiente.
+4. **API REST con sincronización por polling:** el frontend usa recursos HTTP para consultar y modificar datos. Cocina actualiza su tablero periódicamente consultando la API; no hay WebSockets ni bus de eventos en la implementación actual.
+
+### 2. Capas del backend según módulos y archivos reales
+
+```text
+Clientes web (frontend/*.html, scripts.js, styles/)
+                 │ HTTP/JSON
+                 ▼
+┌──────────────────────────────────────────────────────────────┐
+│ Presentación/API — backend/.../Api.java                     │
+│ AuthController, AppController, ApiErrorHandler, DTOs, WebConfig│
+├──────────────────────────────────────────────────────────────┤
+│ Aplicación y reglas — backend/.../Api.java                   │
+│ AuthService, AppService: permisos, menú, pedidos, stock,      │
+│ turnos, estados, filtros y estadísticas                      │
+├──────────────────────────────────────────────────────────────┤
+│ Persistencia — backend/.../Models.java                       │
+│ Entidades Usuario, Producto, Pedido, ItemPedido y repositorios│
+├──────────────────────────────────────────────────────────────┤
+│ Base de datos — PostgreSQL; esquema en database/database.sql │
+└──────────────────────────────────────────────────────────────┘
+```
+
+`MenuDashApplication.java` inicia la aplicación Spring Boot y `application.properties` configura conexión y puerto. La configuración indica `ddl-auto=none`, por lo que el esquema SQL se mantiene aparte. La separación dibujada representa responsabilidades lógicas; en el código actual varias de ellas comparten archivo.
+
+### 3. Monolito o microservicios
+
+**Elegimos mantener un monolito modular porque** necesitamos que el equipo de cuatro integrantes pueda desarrollar y desplegar el sistema con sencillez, y que las operaciones relacionadas (validar catálogo, descontar stock y guardar pedido con sus ítems) se resuelvan en una misma aplicación y transacción. **Aceptamos** que un despliegue del backend agrupa todos los módulos y que el escalado es principalmente de la aplicación completa; también debemos cuidar las dependencias internas para que el monolito siga siendo mantenible.
+
+Microservicios agregarían despliegues, comunicación de red, observabilidad y coordinación de datos entre servicios. Para el alcance y carga actuales, ese costo no aporta una ventaja suficiente. Si MenuDash creciera a múltiples restaurantes con equipos y necesidades de escalado independientes, se podría reevaluar la separación de módulos, empezando por límites de dominio claros.
+
+### 4. Tarea candidata para eventos o serverless
+
+Una tarea adecuada sería **enviar una notificación al cliente cuando un pedido cambie a `listo`** (por ejemplo, mensaje de WhatsApp o correo). El cambio de estado podría publicar un evento `PedidoListo` después de confirmar la transacción; un consumidor serverless procesaría el evento y contactaría al proveedor de mensajería. Esta tarea es secundaria al guardado de la comanda, puede ejecutarse de forma asíncrona y su demanda aparece de manera irregular según los pedidos.
+
+La API debería guardar primero el cambio de estado y no depender de que el proveedor de notificaciones responda para completar esa operación. Harían falta reintentos idempotentes y registro de fallos para evitar mensajes duplicados o perdidos. **Es una propuesta futura, no una capacidad implementada:** actualmente el código cambia el estado en la API y no publica eventos ni integra mensajería/serverless.
+
+---
+
+## Clase 05: Frontend, camino móvil y límites de confianza
+
+### 1. ¿El frontend es MPA o SPA?
+
+El frontend actual es una **MPA (aplicación multipágina)**. Cada rol tiene un documento HTML independiente: `login.html`, `mostrador.html`, `cocina.html` y `admin.html`. El inicio de sesión y los cambios de rol navegan entre esos documentos mediante `window.location.href`; JavaScript actualiza dinámicamente el contenido de cada vista y consulta la API con `fetch`, pero no existe un router que convierta todo en una SPA.
+
+### 2. Camino móvil y decisión
+
+**Camino elegido: aplicación web responsiva en el navegador móvil.** Las cuatro páginas incluyen la etiqueta `viewport`, y el proyecto tiene estilos CSS/Sass en `frontend/styles/`. El mismo frontend puede abrirse desde un teléfono conectado a la red del servidor, sin instalar una aplicación nativa.
+
+El árbol de decisión aplicado es: el uso desde teléfono requiere interfaz adaptable; las funciones actuales (tomar pedidos, ver comandas y administrar menú) no dependen de capacidades nativas como Bluetooth, cámara especializada o trabajo offline; por tanto, se conserva el frontend web responsivo. Esto reduce costo de desarrollo y permite compartir una sola implementación con escritorio. La prioridad de rendimiento y sincronización de clase 3 se atiende con consultas periódicas a la API; el polling de Cocina actualiza aproximadamente cada 3.5 segundos, con el costo de tráfico repetido y esa latencia de actualización.
+
+Una PWA instalable podría evaluarse luego si la instalación aporta valor. No se encontró manifiesto, service worker ni estrategia de caché/offline en el repositorio, así que no se presenta como capacidad actual. Tampoco hay una app nativa o híbrida implementada.
+
+### 3. Vista de frontend, backend y datos con tecnologías reales
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│ Navegador de escritorio o móvil                             │
+│ frontend/{login,mostrador,cocina,admin}.html                │
+│ frontend/scripts.js + frontend/styles/{styles.css,scss}      │
+│ HTML + CSS/Sass + JavaScript; sesión en sessionStorage       │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ HTTP/JSON, API REST, Bearer token
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Backend: Java 17+ / Spring Boot 3 / Maven / Tomcat embebido  │
+│ backend/src/main/java/app/donaburger/                       │
+│ Api.java: controladores, servicios, validación y reglas      │
+│ Models.java: entidades JPA y repositorios                   │
+│ Puerto configurado: 8080                                    │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ Spring Data JPA / Hibernate / JDBC
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│ PostgreSQL                                                   │
+│ esquema en database/database.sql; configuración de conexión │
+│ en backend/src/main/resources/application.properties        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+El diagrama representa la implementación documentada en el repositorio. La base configurada por defecto es local (`localhost:5432/donaburger_db`); no se afirma que ya esté desplegada en la nube.
+
+### 4. Tres cosas que el backend no debe asumir sobre el cliente
+
+1. **Que el precio, el total o el turno enviados por el navegador son correctos.** Un cliente puede modificarlos. El backend debe resolver productos y precios desde la base de datos, calcular el total y asignar el turno en el servidor. El código ya recibe IDs y cantidades y realiza esos cálculos en `AppService`.
+2. **Que el usuario está autenticado o tiene permiso porque la interfaz lo muestra.** El navegador puede llamar la API directamente sin pasar por los botones de la pantalla. Cada endpoint protegido debe validar el token y el rol en el servidor; la ocultación de controles en frontend solo mejora la interfaz. La API valida Bearer token y comprueba roles para las operaciones.
+3. **Que los datos recibidos son válidos, disponibles o no se repiten.** El backend debe validar campos, cantidades, estados permitidos y existencia/stock del producto, además de proteger las operaciones concurrentes. No debe confiar en validaciones HTML/JavaScript ni en que las solicitudes lleguen una sola vez. La API usa DTOs con Bean Validation y reglas de servicio; los productos se bloquean durante la venta para evitar stock negativo.
