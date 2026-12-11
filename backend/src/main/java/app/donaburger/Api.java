@@ -17,19 +17,24 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /* Los DTOs definen el contrato HTTP sin exponer las entidades JPA. */
 record LoginRequest(@NotBlank String rol, @NotBlank String pin) {}
-record LoginResponse(String rol, String token) {}
+record LoginResponse(String rol, String token, OffsetDateTime vence) {}
+record SessionResponse(String rol, OffsetDateTime vence) {}
 record MenuRequest(
         @NotBlank(message = "Escribe el nombre del producto") String nombre,
         @NotNull(message = "Escribe un precio") @PositiveOrZero(message = "El precio no puede ser negativo") Integer precio,
+        @NotNull(message = "Indica el stock disponible") @PositiveOrZero(message = "El stock no puede ser negativo") Integer stock,
         String emo,
         @NotBlank(message = "Selecciona un tipo de producto") String tipo) {}
 record ItemRequest(
@@ -44,6 +49,7 @@ record EstadoRequest(@NotBlank(message = "Indica el estado") String estado) {}
 record GrupoCambios(String titulo, String emo, List<String> tipos, List<String> opciones) {}
 record CotizacionItem(Long id_prod, String nombre, Integer precio, Integer cant, List<String> notas) {}
 record CotizacionResponse(Integer total, List<CotizacionItem> items) {}
+record EstadisticasResponse(Long ventas, Long entregados, Double promedio, String masVendido) {}
 
 /* Devuelve los errores esperados de la API con un mensaje JSON uniforme. */
 @RestControllerAdvice
@@ -67,7 +73,11 @@ class ApiErrorHandler {
 @Service
 class AuthService {
     private static final Set<String> ROLES = Set.of("mostrador", "cocina", "admin");
+    private static final long SESSION_HOURS = 8;
     private final UsuarioRepo usuarios;
+    private final Map<String, SesionActiva> sesiones = new ConcurrentHashMap<>();
+
+    private record SesionActiva(String rol, OffsetDateTime vence) {}
 
     AuthService(UsuarioRepo usuarios) {
         this.usuarios = usuarios;
@@ -81,8 +91,49 @@ class AuthService {
         Usuario usuario = usuarios.findByRolAndPinAndActivoTrue(request.rol(), request.pin())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "PIN incorrecto"));
 
-        // Sesión demostrativa. La validación formal del token queda como tarea del equipo.
-        return new LoginResponse(usuario.rol, java.util.UUID.randomUUID().toString());
+        OffsetDateTime ahora = OffsetDateTime.now(ZoneOffset.UTC);
+        sesiones.entrySet().removeIf(entrada -> !entrada.getValue().vence().isAfter(ahora));
+        OffsetDateTime vence = ahora.plusHours(SESSION_HOURS);
+        String token = java.util.UUID.randomUUID().toString();
+        sesiones.put(token, new SesionActiva(usuario.rol, vence));
+        return new LoginResponse(usuario.rol, token, vence);
+    }
+
+    SessionResponse validarSesion(String authorization) {
+        SesionActiva sesion = buscarSesion(authorization);
+        return new SessionResponse(sesion.rol(), sesion.vence());
+    }
+
+    String validarToken(String authorization) {
+        return buscarSesion(authorization).rol();
+    }
+
+    void cerrarSesion(String authorization) {
+        sesiones.remove(extraerToken(authorization));
+    }
+
+    private SesionActiva buscarSesion(String authorization) {
+        String token = extraerToken(authorization);
+        SesionActiva sesion = sesiones.get(token);
+        if (sesion == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión no existe o ya fue cerrada");
+        }
+        if (!sesion.vence().isAfter(OffsetDateTime.now(ZoneOffset.UTC))) {
+            sesiones.remove(token, sesion);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión expiró; inicia sesión de nuevo");
+        }
+        return sesion;
+    }
+
+    private String extraerToken(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Falta un token de sesión válido");
+        }
+        String token = authorization.substring("Bearer ".length()).trim();
+        if (token.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Falta un token de sesión válido");
+        }
+        return token;
     }
 }
 
@@ -95,10 +146,20 @@ class AuthController {
         this.authService = authService;
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 4] Guardar el token con rol y expiración, validarlo en cada petición y revocarlo al cerrar sesión. No aceptar X-Role sin token válido.
     @PostMapping("/login")
     LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    @GetMapping("/session")
+    SessionResponse session(@RequestHeader("Authorization") String authorization) {
+        return authService.validarSesion(authorization);
+    }
+
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void logout(@RequestHeader("Authorization") String authorization) {
+        authService.cerrarSesion(authorization);
     }
 }
 
@@ -157,6 +218,7 @@ class AppService {
 
         producto.nombre = request.nombre().trim();
         producto.precio = request.precio();
+        producto.stock = request.stock();
         producto.emo = request.emo() == null || request.emo().isBlank() ? "🍽️" : request.emo().trim();
         producto.tipo = request.tipo();
         producto.actualizado = OffsetDateTime.now();
@@ -170,32 +232,49 @@ class AppService {
         menu.save(producto);
     }
 
-    List<Pedido> listarPedidos(String estado, boolean hoy) {
-        if (hoy) {
-            OffsetDateTime inicio = LocalDate.now(RESTAURANT_ZONE)
-                    .atStartOfDay(RESTAURANT_ZONE)
-                    .toOffsetDateTime();
-            return pedidos.findByCreadoGreaterThanEqualOrderByCreadoDesc(inicio);
+    List<Pedido> listarPedidos(String estado, boolean hoy, LocalDate desde, LocalDate hasta) {
+        if (hoy && (desde != null || hasta != null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Usa hoy o un rango de fechas, no ambos");
+        }
+        if (desde != null && hasta != null && desde.isAfter(hasta)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha inicial no puede ser posterior a la fecha final");
         }
 
-        if (estado != null && !estado.isBlank()) {
-            List<String> estadosSolicitados = List.of(estado.split(","));
-            if (!ORDER_STATES.containsAll(estadosSolicitados)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
-            }
-            return pedidos.findByEstadoInOrderByCreadoAsc(estadosSolicitados);
+        OffsetDateTime inicio = hoy
+                ? LocalDate.now(RESTAURANT_ZONE).atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime()
+                : desde == null ? null : desde.atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime();
+        OffsetDateTime finExclusivo = hoy
+                ? inicio.plusDays(1)
+                : hasta == null ? null : hasta.plusDays(1).atStartOfDay(RESTAURANT_ZONE).toOffsetDateTime();
+
+        List<String> estadosSolicitados = estado == null || estado.isBlank()
+                ? new ArrayList<>(ORDER_STATES)
+                : java.util.Arrays.stream(estado.split(","))
+                        .map(String::trim)
+                        .toList();
+        if (estadosSolicitados.isEmpty() || !ORDER_STATES.containsAll(estadosSolicitados)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtro de estado inválido");
         }
-        return pedidos.findAllByOrderByCreadoAsc();
+
+        return pedidos.buscarHistorial(inicio != null, inicio, finExclusivo != null, finExclusivo, estadosSolicitados);
     }
 
     /** Cotiza con precios consultados en PostgreSQL; el navegador nunca envía precios. */
     @Transactional(readOnly = true)
     CotizacionResponse cotizar(List<ItemRequest> itemsSolicitados) {
+        Map<Long, Integer> cantidades = totalizarCantidades(itemsSolicitados);
+        Map<Long, Producto> productos = new java.util.HashMap<>();
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = productoDisponible(entrada.getKey());
+            validarStock(producto, entrada.getValue());
+            productos.put(producto.id, producto);
+        }
+
         List<CotizacionItem> itemsCotizados = new ArrayList<>();
         int total = 0;
 
         for (ItemRequest solicitado : itemsSolicitados) {
-            Producto producto = productoDisponible(solicitado.id_prod());
+            Producto producto = productos.get(solicitado.id_prod());
             List<String> notas = normalizarNotas(producto.tipo, solicitado.notas());
             total = Math.addExact(total, Math.multiplyExact(producto.precio, solicitado.cant()));
             itemsCotizados.add(new CotizacionItem(
@@ -207,7 +286,28 @@ class AppService {
     /** Crea el pedido y sus productos en una transacción con precios y turno calculados en Java. */
     @Transactional
     Pedido crearPedido(PedidoRequest request) {
+        // Bloquea en orden de ID para que dos pedidos simultáneos no vendan las mismas unidades.
+        Map<Long, Integer> cantidades = totalizarCantidades(request.items());
+        Map<Long, Producto> productosBloqueados = new java.util.HashMap<>();
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = menu.bloquearPorId(entrada.getKey())
+                    .filter(actual -> !actual.eliminado)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.CONFLICT, "Un producto del pedido ya no está disponible"));
+            validarStock(producto, entrada.getValue());
+            productosBloqueados.put(producto.id, producto);
+        }
+
         CotizacionResponse cotizacion = cotizar(request.items());
+
+        // Se descuenta solo después de validar todas las líneas; si algo falla, la transacción revierte.
+        OffsetDateTime ahora = OffsetDateTime.now(RESTAURANT_ZONE);
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = productosBloqueados.get(entrada.getKey());
+            producto.stock -= entrada.getValue();
+            producto.actualizado = ahora;
+        }
+        menu.saveAll(productosBloqueados.values());
 
         // Bloquea una fila estable para que dos solicitudes no reciban el mismo turno.
         if (pedidos.bloquearTurno().isEmpty()) {
@@ -239,6 +339,7 @@ class AppService {
     }
 
     /** Valida aquí las transiciones por rol; la solicitud del cliente no autoriza cambios. */
+    @Transactional
     Pedido cambiarEstado(Long id, String estadoNuevo, String rol) {
         if (!ORDER_STATES.contains(estadoNuevo)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Estado inválido");
@@ -256,13 +357,103 @@ class AppService {
         if (!permitido) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Transición no permitida para el rol");
         }
+
+        if (!pedido.estado.equals(estadoNuevo)) {
+            if (!pedido.estado.equals("cancelado") && estadoNuevo.equals("cancelado")) {
+                devolverStock(pedido);
+            } else if (pedido.estado.equals("cancelado") && !estadoNuevo.equals("cancelado")) {
+                reservarStock(pedido);
+            }
+        }
         pedido.estado = estadoNuevo;
         pedido.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
         return pedidos.save(pedido);
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 1] Calcular ventas entregadas, cantidad y promedio de tickets, y producto más vendido para hoy. Excluir cancelados y devolver un DTO de estadísticas.
-    // TODO: [TAREA PARA COMPAÑERO 3] Añadir stock/disponibilidad en Producto y descontarlo en esta transacción; rechazar pedidos que excedan existencias.
+    /** Calcula las métricas del día usando consultas JPA y la zona horaria del restaurante. */
+    @Transactional(readOnly = true)
+    EstadisticasResponse obtenerEstadisticas() {
+        OffsetDateTime inicio = LocalDate.now(RESTAURANT_ZONE)
+                .atStartOfDay(RESTAURANT_ZONE)
+                .toOffsetDateTime();
+        OffsetDateTime fin = inicio.plusDays(1);
+
+        ResumenVentasProjection resumen = pedidos.resumirVentasEntregadas(inicio, fin);
+        String masVendido = pedidos.productosMasVendidosEntregados(inicio, fin)
+                .stream()
+                .findFirst()
+                .orElse("Sin ventas");
+
+        return new EstadisticasResponse(
+                resumen.getVentas(),
+                resumen.getEntregados(),
+                resumen.getPromedio(),
+                masVendido);
+    }
+
+    /** Suma artículos repetidos antes de comparar contra el inventario disponible. */
+    private Map<Long, Integer> totalizarCantidades(List<ItemRequest> items) {
+        Map<Long, Integer> cantidades = new TreeMap<>();
+        try {
+            for (ItemRequest item : items) {
+                cantidades.merge(item.id_prod(), item.cant(), Math::addExact);
+            }
+        } catch (ArithmeticException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La cantidad solicitada es demasiado grande");
+        }
+        return cantidades;
+    }
+
+    private void validarStock(Producto producto, int cantidad) {
+        if (producto.stock < cantidad) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Stock insuficiente para " + producto.nombre + ". Disponibles: " + producto.stock);
+        }
+    }
+
+    /** Devuelve al inventario productos de un pedido que acaba de cancelarse. */
+    private void devolverStock(Pedido pedido) {
+        Map<Long, Integer> cantidades = cantidadesDePedido(pedido);
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            menu.bloquearPorId(entrada.getKey()).ifPresent(producto -> {
+                try {
+                    producto.stock = Math.addExact(producto.stock, entrada.getValue());
+                } catch (ArithmeticException exception) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "El stock supera el límite permitido");
+                }
+                producto.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
+            });
+        }
+    }
+
+    /** Reserva nuevamente las unidades si Admin reactiva un pedido cancelado. */
+    private void reservarStock(Pedido pedido) {
+        Map<Long, Integer> cantidades = cantidadesDePedido(pedido);
+        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
+            Producto producto = menu.bloquearPorId(entrada.getKey())
+                    .filter(actual -> !actual.eliminado)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.CONFLICT, "Un producto del pedido ya no está disponible"));
+            validarStock(producto, entrada.getValue());
+            producto.stock -= entrada.getValue();
+            producto.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
+        }
+    }
+
+    private Map<Long, Integer> cantidadesDePedido(Pedido pedido) {
+        Map<Long, Integer> cantidades = new TreeMap<>();
+        try {
+            for (ItemPedido item : pedido.items_pedido) {
+                if (item.idProd != null) {
+                    cantidades.merge(item.idProd, item.cant, Math::addExact);
+                }
+            }
+        } catch (ArithmeticException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La cantidad del pedido supera el límite permitido");
+        }
+        return cantidades;
+    }
 
     private Producto productoDisponible(Long id) {
         return menu.findById(id)
@@ -315,105 +506,113 @@ class AppService {
 @RestController
 @RequestMapping("/api")
 class ApiController {
-    private static final Set<String> ROLES = Set.of("mostrador", "cocina", "admin");
     private final AppService service;
+    private final AuthService authService;
 
-    ApiController(AppService service) {
+    ApiController(AppService service, AuthService authService) {
         this.service = service;
+        this.authService = authService;
     }
 
     @GetMapping("/menu")
-    List<Producto> menu() {
+    List<Producto> menu(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarMenu();
     }
 
     @GetMapping("/menu/tipos")
-    List<String> tiposMenu() {
+    List<String> tiposMenu(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarTiposMenu();
     }
 
     @GetMapping("/menu/cambios")
-    List<GrupoCambios> cambiosPermitidos() {
+    List<GrupoCambios> cambiosPermitidos(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarCambios();
     }
 
     @GetMapping("/pedidos/destinos")
-    List<String> destinosRapidos() {
+    List<String> destinosRapidos(@RequestHeader("Authorization") String authorization) {
+        exigirRol(authorization);
         return service.listarDestinosRapidos();
     }
 
-    // TODO: [TAREA PARA COMPAÑERO 1] Agregar GET /api/admin/estadisticas protegido para admin y conectar el DTO de métricas de AppService.
+    /** Las métricas son información administrativa y se calculan en el servicio. */
+    @GetMapping("/admin/estadisticas")
+    EstadisticasResponse estadisticas(@RequestHeader("Authorization") String authorization) {
+        exigirAdmin(authorization);
+        return service.obtenerEstadisticas();
+    }
 
     @PostMapping("/menu")
-    Producto crearProducto(@RequestHeader("X-Role") String rol, @Valid @RequestBody MenuRequest request) {
-        exigirAdmin(rol);
+    Producto crearProducto(@RequestHeader("Authorization") String authorization, @Valid @RequestBody MenuRequest request) {
+        exigirAdmin(authorization);
         return service.guardarProducto(null, request);
     }
 
     @PutMapping("/menu/{id}")
     Producto editarProducto(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @PathVariable Long id,
             @Valid @RequestBody MenuRequest request) {
-        exigirAdmin(rol);
+        exigirAdmin(authorization);
         return service.guardarProducto(id, request);
     }
 
     @DeleteMapping("/menu/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void eliminarProducto(@RequestHeader("X-Role") String rol, @PathVariable Long id) {
-        exigirAdmin(rol);
+    void eliminarProducto(@RequestHeader("Authorization") String authorization, @PathVariable Long id) {
+        exigirAdmin(authorization);
         service.eliminarProducto(id);
     }
 
     @PostMapping("/pedidos/cotizar")
     CotizacionResponse cotizar(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody CotizarRequest request) {
-        exigirRol(rol);
+        exigirRol(authorization);
         return service.cotizar(request.items());
     }
 
     @PostMapping("/pedidos")
     @ResponseStatus(HttpStatus.CREATED)
     Pedido crearPedido(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @Valid @RequestBody PedidoRequest request) {
-        if (!Set.of("mostrador", "admin").contains(exigirRol(rol))) {
+        if (!Set.of("mostrador", "admin").contains(exigirRol(authorization))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No autorizado para crear pedidos");
         }
         return service.crearPedido(request);
     }
 
     @GetMapping("/pedidos")
-    // TODO: [TAREA PARA COMPAÑERO 2] Aceptar desde/hasta y estado como filtros, validarlos en AppService y devolver solo los pedidos que cumplan todos los criterios.
     List<Pedido> pedidos(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @RequestParam(required = false) String estado,
-            @RequestParam(defaultValue = "false") boolean hoy) {
-        exigirRol(rol);
-        return service.listarPedidos(estado, hoy);
+            @RequestParam(defaultValue = "false") boolean hoy,
+            @RequestParam(required = false) LocalDate desde,
+            @RequestParam(required = false) LocalDate hasta) {
+        exigirRol(authorization);
+        return service.listarPedidos(estado, hoy, desde, hasta);
     }
 
     @PatchMapping("/pedidos/{id}/estado")
     Pedido cambiarEstado(
-            @RequestHeader("X-Role") String rol,
+            @RequestHeader("Authorization") String authorization,
             @PathVariable Long id,
             @Valid @RequestBody EstadoRequest request) {
-        return service.cambiarEstado(id, request.estado(), exigirRol(rol));
+        return service.cambiarEstado(id, request.estado(), exigirRol(authorization));
     }
 
-    private void exigirAdmin(String rol) {
-        if (!"admin".equals(exigirRol(rol))) {
+    private void exigirAdmin(String authorization) {
+        if (!"admin".equals(exigirRol(authorization))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo admin puede gestionar el menú");
         }
     }
 
-    private String exigirRol(String rol) {
-        if (!ROLES.contains(rol)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Inicia sesión para continuar");
-        }
-        return rol;
+    private String exigirRol(String authorization) {
+        return authService.validarToken(authorization);
     }
 }
 

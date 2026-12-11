@@ -49,6 +49,7 @@ class Producto {
 
     public String nombre;
     public Integer precio;
+    public Integer stock;
     public String emo;
     public String tipo;
     public boolean eliminado;
@@ -106,6 +107,11 @@ interface UsuarioRepo extends JpaRepository<Usuario, Long> {
 
 interface MenuRepo extends JpaRepository<Producto, Long> {
     List<Producto> findByEliminadoFalseOrderByIdAsc();
+
+    // Serializa la venta del mismo producto para impedir stock negativo en pedidos simultáneos.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select producto from Producto producto where producto.id = :id")
+    Optional<Producto> bloquearPorId(@Param("id") Long id);
 }
 
 interface PedidoRepo extends JpaRepository<Pedido, Long> {
@@ -114,6 +120,22 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
     List<Pedido> findByEstadoInOrderByCreadoAsc(Collection<String> estados);
 
     List<Pedido> findByCreadoGreaterThanEqualOrderByCreadoDesc(OffsetDateTime desde);
+
+    /** Aplica los rangos de fecha y estados enviados por la vista de historial. */
+    @Query("""
+            select distinct pedido
+            from Pedido pedido
+            where (:filtrarDesde = false or pedido.creado >= :inicio)
+              and (:filtrarHasta = false or pedido.creado < :finExclusivo)
+              and pedido.estado in :estados
+            order by pedido.creado asc
+            """)
+    List<Pedido> buscarHistorial(
+            @Param("filtrarDesde") boolean filtrarDesde,
+            @Param("inicio") OffsetDateTime inicio,
+            @Param("filtrarHasta") boolean filtrarHasta,
+            @Param("finExclusivo") OffsetDateTime finExclusivo,
+            @Param("estados") Collection<String> estados);
 
     // Bloquea la fila del usuario admin semilla mientras Java asigna el turno diario.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -126,4 +148,40 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
             where (creado at time zone 'America/Bogota')::date = :hoy
             """, nativeQuery = true)
     int maxTurnoHoy(@Param("hoy") java.sql.Date hoy);
+
+    /** Resume únicamente pedidos entregados dentro del rango horario de Bogotá. */
+    @Query("""
+            select coalesce(sum(p.total), 0) as ventas,
+                   count(p) as entregados,
+                   coalesce(avg(p.total), 0) as promedio
+            from Pedido p
+            where p.estado = 'entregado'
+              and p.creado >= :inicio
+              and p.creado < :fin
+            """)
+    ResumenVentasProjection resumirVentasEntregadas(
+            @Param("inicio") OffsetDateTime inicio,
+            @Param("fin") OffsetDateTime fin);
+
+    /** Ordena por unidades vendidas y usa el nombre para resolver empates. */
+    @Query("""
+            select item.nombre
+            from ItemPedido item
+            join item.pedido pedido
+            where pedido.estado = 'entregado'
+              and pedido.creado >= :inicio
+              and pedido.creado < :fin
+            group by item.nombre
+            order by sum(item.cant) desc, item.nombre asc
+            """)
+    List<String> productosMasVendidosEntregados(
+            @Param("inicio") OffsetDateTime inicio,
+            @Param("fin") OffsetDateTime fin);
+}
+
+/** Resultado agregado de ventas; los alias corresponden a los nombres de estos getters. */
+interface ResumenVentasProjection {
+    Long getVentas();
+    Long getEntregados();
+    Double getPromedio();
 }

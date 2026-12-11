@@ -16,7 +16,7 @@
 <body>
   <header class="barra">
     <div class="rol"><small>Estás en</small>Panel de Administración</div>
-    <a href="login.html" class="btn-barra">Cerrar Sesión</a>
+    <button type="button" class="btn-barra" onclick="cerrarSesion()">Cerrar Sesión</button>
     <p class="estado-sync" id="sync-admin"></p>
   </header>
 
@@ -28,17 +28,22 @@
   <div class="rejilla-kpi">
     <article class="tarjeta-kpi">
       <span class="kpi-etiqueta">Ventas Totales</span>
-      <strong class="kpi-valor">$1.250.000</strong>
+      <strong class="kpi-valor" id="kpi-ventas">—</strong>
     </article>
 
     <article class="tarjeta-kpi">
       <span class="kpi-etiqueta">Pedidos Entregados</span>
-      <strong class="kpi-valor">48</strong>
+      <strong class="kpi-valor" id="kpi-entregados">—</strong>
+    </article>
+
+    <article class="tarjeta-kpi">
+      <span class="kpi-etiqueta">Ticket Promedio</span>
+      <strong class="kpi-valor" id="kpi-promedio">—</strong>
     </article>
 
     <article class="tarjeta-kpi">
       <span class="kpi-etiqueta">Producto Más Vendido</span>
-      <strong class="kpi-valor">Doña Burger Doble</strong>
+      <strong class="kpi-valor" id="kpi-mas-vendido">—</strong>
     </article>
   </div>
 </section>
@@ -144,11 +149,17 @@
 
       <div class="filtros-historial">
         <input type="text" placeholder="Buscar por cliente o turno..." class="input-busqueda" aria-label="Buscar pedidos">
+        <div class="rango-fechas" aria-label="Filtrar por fechas">
+          <label for="historial-desde">Desde</label>
+          <input type="date" id="historial-desde" class="campo">
+          <label for="historial-hasta">Hasta</label>
+          <input type="date" id="historial-hasta" class="campo">
+        </div>
         <div class="botones-filtro" role="group" aria-label="Filtros de estado">
-          <button type="button" class="btn-filtro active">Todos</button>
-          <button type="button" class="btn-filtro">Entregados</button>
-          <button type="button" class="btn-filtro">En Proceso</button>
-          <button type="button" class="btn-filtro">Cancelados</button>
+          <button type="button" class="btn-filtro active" data-estado="todos">Todos</button>
+          <button type="button" class="btn-filtro" data-estado="entregado">Entregados</button>
+          <button type="button" class="btn-filtro" data-estado="proceso">En Proceso</button>
+          <button type="button" class="btn-filtro" data-estado="cancelado">Cancelados</button>
         </div>
       </div>
 
@@ -190,6 +201,20 @@
       </div>
     </section>
   </main>
+
+  <!-- El panel admin reutiliza el mismo modal de alta y edición que las demás vistas. -->
+  <div class="velo" id="velo" role="dialog" aria-modal="true">
+    <div class="dialogo">
+      <h2 id="dlg-titulo"></h2>
+      <p id="dlg-texto"></p>
+      <div class="botones" id="dlg-botones"></div>
+    </div>
+  </div>
+
+  <div class="aviso" id="aviso" role="status">
+    <p id="aviso-texto"></p>
+  </div>
+  <div aria-live="polite" class="oculto" id="anuncio"></div>
 
   <footer class="footer-global">
     <div class="contenido-footer">

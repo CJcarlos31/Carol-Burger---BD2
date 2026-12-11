@@ -20,7 +20,7 @@
       <button class="btn-barra" onclick="cambiarZoom(-1)">A−</button>
       <button class="btn-barra" onclick="cambiarZoom(1)">A+</button>
     </div>
-    <a href="login.html" class="btn-barra">Salir</a>
+    <button type="button" class="btn-barra" onclick="cerrarSesion()">Salir</button>
     <p class="estado-sync" id="sync-mostrador"></p>
   </header>
 
@@ -44,7 +44,7 @@
 
       <div class="paso">
         <div class="paso-titulo"><span class="paso-num">2</span><h2>¿Qué va a pedir?</h2></div>
-        <div class="rejilla" id="rejilla-productos"></div>
+        <div class="rejilla rejilla-productos" id="rejilla-productos"></div>
       </div>
 
       <div class="paso">

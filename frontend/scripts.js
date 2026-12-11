@@ -1,12 +1,22 @@
 const API = 'http://localhost:8080/api';
 // El navegador administra la interacción y la vista; el backend valida y calcula los datos del negocio.
-const sesion = () => sessionStorage.getItem('rol');
+const tokenSesion = () => sessionStorage.getItem('token');
+function limpiarSesion() {
+  sessionStorage.removeItem('rol');
+  sessionStorage.removeItem('token');
+  sessionStorage.removeItem('vence');
+}
+
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (sesion()) headers['X-Role'] = sesion();
+  if (tokenSesion()) headers.Authorization = `Bearer ${tokenSesion()}`;
   const response = await fetch(`${API}${path}`, { ...options, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    if (response.status === 401 && !['/auth/login', '/auth/session', '/auth/logout'].includes(path)) {
+      limpiarSesion();
+      window.location.href = 'login.html';
+    }
     throw new Error(body.message || `Error HTTP ${response.status}`);
   }
   return response.status === 204 ? null : response.json();
@@ -27,6 +37,7 @@ let filtroEstado = 'todos';
 let textoBusqueda = '';
 let solicitudCotizacion = 0;
 let claveCotizacion = '';
+let ultimoErrorCarga = '';
 
 const $ = id => document.getElementById(id);
 const pesos = n => '$' + Number(n).toLocaleString('es-CO');
@@ -45,8 +56,19 @@ function actualizarPlaceholderPin() {
 }
 
 async function obtenerRol() {
-  // TODO: [TAREA PARA COMPAÑERO 4] Enviar el token guardado en sessionStorage a un endpoint de validación y devolver el rol solo si sigue vigente; si expira, borrar sesión y redirigir al login.
-  return sesion();
+  if (!tokenSesion()) {
+    limpiarSesion();
+    return null;
+  }
+  try {
+    const respuesta = await api('/auth/session');
+    sessionStorage.setItem('rol', respuesta.rol);
+    sessionStorage.setItem('vence', respuesta.vence);
+    return respuesta.rol;
+  } catch {
+    limpiarSesion();
+    return null;
+  }
 }
 
 async function procesarLogin(e) {
@@ -55,9 +77,25 @@ async function procesarLogin(e) {
   const pin = $('campo-pin').value.trim();
   const reintentar = `<button class="btn btn-papel" onclick="cerrarDialogo()">Intentar de nuevo</button>`;
 
-  try { await api('/auth/login', { method: 'POST', body: JSON.stringify({ rol, pin }) }); sessionStorage.setItem('rol', rol); }
+  try {
+    const respuesta = await api('/auth/login', { method: 'POST', body: JSON.stringify({ rol, pin }) });
+    sessionStorage.setItem('rol', respuesta.rol);
+    sessionStorage.setItem('token', respuesta.token);
+    sessionStorage.setItem('vence', respuesta.vence);
+  }
   catch (error) { abrirDialogo('Acceso Denegado', error.message, reintentar); return; }
   window.location.href = rol === 'mostrador' ? 'mostrador.html' : rol === 'cocina' ? 'cocina.html' : 'admin.html';
+}
+
+async function cerrarSesion() {
+  try {
+    if (tokenSesion()) await api('/auth/logout', { method: 'POST' });
+  } catch {
+    // Aunque la API no responda, se elimina la credencial del navegador.
+  } finally {
+    limpiarSesion();
+    window.location.href = 'login.html';
+  }
 }
 
 /* ---------------------------------------------------------------
@@ -76,10 +114,31 @@ async function cargarPedidos() {
 }
 
 async function cargarAdmin() {
-  const his = await api('/pedidos?hoy=true');
-  const kpi = document.querySelectorAll('.kpi-valor');
-  // TODO: [TAREA PARA COMPAÑERO 1] Consumir GET /api/admin/estadisticas; el navegador no debe calcular métricas de pedidos.
-  if (kpi.length >= 3) kpi.forEach(valor => { valor.textContent = '—'; });
+  const filtros = new URLSearchParams();
+  const desde = $('historial-desde')?.value;
+  const hasta = $('historial-hasta')?.value;
+  if (desde) filtros.set('desde', desde);
+  if (hasta) filtros.set('hasta', hasta);
+
+  const estados = {
+    entregado: 'entregado',
+    proceso: 'cocinando,listo',
+    cancelado: 'cancelado'
+  }[filtroEstado];
+  if (estados) filtros.set('estado', estados);
+
+  const queryHistorial = filtros.toString();
+  const [his, estadisticas] = await Promise.all([
+    api(`/pedidos${queryHistorial ? `?${queryHistorial}` : ''}`),
+    api('/admin/estadisticas')
+  ]);
+
+  // Las cifras vienen calculadas por el backend; aquí solo se presentan.
+  $('kpi-ventas').textContent = pesos(estadisticas.ventas);
+  $('kpi-entregados').textContent = estadisticas.entregados.toLocaleString('es-CO');
+  $('kpi-promedio').textContent = pesos(estadisticas.promedio);
+  $('kpi-mas-vendido').textContent = estadisticas.masVendido;
+
   historial = his;
   pintarHistorial();
 }
@@ -89,7 +148,17 @@ async function recargarTodo() {
   if ($('rejilla-productos') || $('lista-menu')) tareas.push(cargarMenu());
   if ($('lista-mostrador') || $('lista-cocina')) tareas.push(cargarPedidos());
   if ($('lista-menu')) tareas.push(cargarAdmin());
-  await Promise.all(tareas);
+
+  // Una respuesta fallida no debe impedir que se dibujen las secciones que sí cargaron.
+  const resultados = await Promise.allSettled(tareas);
+  const error = resultados.find(resultado => resultado.status === 'rejected')?.reason;
+  if (error) {
+    if (error.message !== ultimoErrorCarga) mostrarAviso(`No se pudieron cargar todos los datos: ${error.message}`);
+    ultimoErrorCarga = error.message;
+  } else {
+    ultimoErrorCarga = '';
+  }
+
   if ($('rejilla-productos')) { pintarProductos(); pintarComanda(); }
   if ($('lista-menu')) pintarMenuAdmin();
   pintarTiquetes();
@@ -184,10 +253,11 @@ function pintarProductos() {
   $('rejilla-productos').innerHTML = menu.map(p => {
     const enCarrito = carrito.filter(i => i.idProd === p.id).reduce((s, i) => s + i.cant, 0);
     return `
-      <button class="producto" onclick="agregar(${p.id})">
+      <button class="producto" onclick="agregar(${p.id})" ${p.stock <= 0 ? 'disabled' : ''}>
         <span class="nom"><span>${esc(p.emo)}</span> ${esc(p.nombre)}</span>
         <span class="fila">
           <span class="precio">${pesos(p.precio)}</span>
+          <span class="stock-producto">${p.stock > 0 ? `${p.stock} disponibles` : 'Agotado'}</span>
           ${enCarrito ? `<span class="cuenta">${enCarrito}</span>` : `<span class="mas">+ Agregar</span>`}
         </span>
       </button>`;
@@ -197,6 +267,11 @@ function pintarProductos() {
 function agregar(idProd) {
   const p = menu.find(x => x.id === idProd);
   if (!p) return;
+  const cantidadActual = carrito.filter(item => item.idProd === idProd).reduce((total, item) => total + item.cant, 0);
+  if (cantidadActual >= p.stock) {
+    mostrarAviso(`No hay más unidades disponibles de ${p.nombre}.`);
+    return;
+  }
   const existente = carrito.find(i => i.idProd === idProd && i.notas.length === 0);
   if (existente) existente.cant++;
   else carrito.push({ idProd, cant: 1, notas: [] });
@@ -205,6 +280,12 @@ function agregar(idProd) {
 }
 
 function cambiarCantidad(idx, delta) {
+  const producto = menu.find(item => item.id === carrito[idx].idProd);
+  const cantidadActual = carrito.filter(item => item.idProd === carrito[idx].idProd).reduce((total, item) => total + item.cant, 0);
+  if (delta > 0 && producto && cantidadActual + delta > producto.stock) {
+    mostrarAviso(`Solo quedan ${producto.stock} unidades de ${producto.nombre}.`);
+    return;
+  }
   carrito[idx].cant += delta;
   if (carrito[idx].cant <= 0) carrito.splice(idx, 1);
   pintarProductos();
@@ -423,10 +504,15 @@ function confirmarCancelar(id) {
    --------------------------------------------------------------- */
 function pintarMenuAdmin() {
   if (!$('lista-menu')) return;
+  if (menu.length === 0) {
+    $('lista-menu').innerHTML = '<li class="fila-menu fila-menu-vacia">No hay productos cargados. Puedes agregar uno nuevo.</li>';
+    return;
+  }
   $('lista-menu').innerHTML = menu.map(p => `
     <li class="fila-menu" data-id="${p.id}">
       <span class="fila-menu-emo" aria-hidden="true">${esc(p.emo)}</span>
       <span class="fila-menu-nombre">${esc(p.nombre)}</span>
+      <span class="fila-menu-stock">Stock: ${p.stock}</span>
       <span class="fila-menu-precio">${pesos(p.precio)}</span>
       <div class="fila-menu-acciones">
         <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar ${esc(p.nombre)}">✏️ Cambiar</button>
@@ -442,13 +528,15 @@ function dialogoProducto(id) {
      <div style="height:.6rem"></div>
      <input id="f-precio" class="campo" type="number" min="0" step="500" placeholder="Precio en COP" value="${p ? p.precio : ''}">
      <div style="height:.6rem"></div>
+     <input id="f-stock" class="campo" type="number" min="0" step="1" placeholder="Unidades disponibles" value="${p ? p.stock : 100}" required>
+     <div style="height:.6rem"></div>
      <input id="f-emo" class="campo" placeholder="Emoji (ej: 🍔)" maxlength="4" value="${esc(p ? p.emo : '')}">
      <div style="height:.6rem"></div>
      <select id="f-tipo" class="campo">
        ${tiposMenu.map(t => `<option value="${t}" ${p && p.tipo === t ? 'selected' : ''}>${t}</option>`).join('')}
      </select>
      <div style="height:.9rem"></div>
-     <button class="btn btn-verde btn-xl" onclick="guardarProducto(${id || 'null'})">Guardar</button>
+     <button type="button" class="btn btn-verde btn-xl" id="btn-guardar-producto" onclick="guardarProducto(${id || 'null'})">Guardar</button>
      <button class="btn btn-papel" onclick="cerrarDialogo()">Cancelar</button>`);
   if ($('f-nombre')) $('f-nombre').focus();
 }
@@ -457,16 +545,33 @@ async function guardarProducto(id) {
   const datos = {
     nombre: $('f-nombre').value,
     precio: parseInt($('f-precio').value, 10),
+    stock: parseInt($('f-stock').value, 10),
     emo: $('f-emo').value,
     tipo: $('f-tipo').value
   };
 
-  // El servidor normaliza y valida el producto; aquí solo se recogen los valores del formulario.
-  try { await api(id ? `/menu/${id}` : '/menu', { method: id ? 'PUT' : 'POST', body: JSON.stringify(datos) }); }
-  catch (error) { $('dlg-texto').textContent = error.message; return; }
-  cerrarDialogo();
-  await cargarMenu();
-  pintarMenuAdmin();
+  const boton = $('btn-guardar-producto');
+  if (boton) { boton.disabled = true; boton.textContent = 'Guardando…'; }
+
+  try {
+    // POST crea y PUT actualiza; el servidor valida y devuelve el producto persistido.
+    const guardado = await api(id ? `/menu/${id}` : '/menu', {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(datos)
+    });
+
+    if (id) menu = menu.map(producto => producto.id === id ? guardado : producto);
+    else menu.push(guardado);
+    menu.sort((a, b) => a.id - b.id);
+
+    cerrarDialogo();
+    pintarMenuAdmin();
+    mostrarAviso(id ? 'Producto actualizado correctamente.' : 'Producto agregado correctamente.');
+  } catch (error) {
+    $('dlg-texto').textContent = `No se pudo guardar el producto: ${error.message}`;
+  } finally {
+    if (boton?.isConnected) { boton.disabled = false; boton.textContent = 'Guardar'; }
+  }
 }
 
 function confirmarQuitar(id) {
@@ -525,18 +630,24 @@ function iniciarAdmin() {
     if (btn.dataset.accion === 'quitar') confirmarQuitar(id);
   });
 
-  const valores = ['todos', 'entregado', 'proceso', 'cancelado'];
-  document.querySelectorAll('.btn-filtro').forEach((b, i) => {
-    b.addEventListener('click', () => {
-      filtroEstado = valores[i];
+  document.querySelectorAll('.btn-filtro').forEach(b => {
+    b.addEventListener('click', async () => {
+      filtroEstado = b.dataset.estado;
       document.querySelectorAll('.btn-filtro').forEach(x => x.classList.toggle('active', x === b));
-      pintarHistorial();
+      try { await cargarAdmin(); }
+      catch (error) { mostrarAviso(`No se pudo filtrar el historial: ${error.message}`); }
     });
   });
 
   const busqueda = document.querySelector('.input-busqueda');
   if (busqueda) busqueda.addEventListener('input', e => { textoBusqueda = e.target.value.trim(); pintarHistorial(); });
-  // TODO: [TAREA PARA COMPAÑERO 2] Agregar controles de fecha desde/hasta y un filtro de estado; llamar GET /api/pedidos con parámetros, mantener la búsqueda por cliente/turno y comprobar que cambie la tabla al variar cada filtro.
+
+  ['historial-desde', 'historial-hasta'].forEach(id => {
+    $(id).addEventListener('change', async () => {
+      try { await cargarAdmin(); }
+      catch (error) { mostrarAviso(`No se pudo filtrar el historial: ${error.message}`); }
+    });
+  });
 }
 
 /* ---------------------------------------------------------------
@@ -597,7 +708,7 @@ if ('serviceWorker' in navigator) {
    --------------------------------------------------------------- */
 (async function iniciar() {
   // En el login siempre se parte sin sesión (los links "Salir" llevan aquí)
-  if ($('form-login')) { sessionStorage.removeItem('rol'); return; }
+  if ($('form-login')) { limpiarSesion(); return; }
 
   const rol = await obtenerRol();
   const requerido = $('panel-nuevo') ? 'mostrador' : $('lista-cocina') ? 'cocina' : $('lista-menu') ? 'admin' : null;
@@ -606,8 +717,9 @@ if ('serviceWorker' in navigator) {
     return;
   }
 
-  await recargarTodo();
+  // Los botones quedan activos aunque alguna consulta inicial a la API falle.
   if ($('lista-menu')) iniciarAdmin();
+  await recargarTodo();
   pintarDestinos();
   suscribirTiempoReal();
 })();
