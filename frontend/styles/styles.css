@@ -1058,6 +1058,7 @@ select.campo {
 .footer-global .integrantes-footer span {
   color: var(--papel);
   font-weight: 700;
+  white-space: nowrap;
 }
 
 @media (max-width: 520px) {

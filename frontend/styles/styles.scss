@@ -777,7 +777,7 @@ $menu-quitar-texto: #8E1116;
   .integrantes-footer {
     color: #C9C2B2;
     font-size: .95rem;
-    span { color: var(--papel); font-weight: 700; }
+    span { color: var(--papel); font-weight: 700; white-space: nowrap; }
   }
 }
 

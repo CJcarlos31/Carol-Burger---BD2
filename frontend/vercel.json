@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/", "destination": "/login.html" },
+    { "source": "/api/:path*", "destination": "https://donaburger-api.onrender.com/api/:path*" }
+  ]
+}

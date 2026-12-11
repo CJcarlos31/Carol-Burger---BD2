@@ -1,0 +1,15 @@
+# Configuración del servidor en Render. Las tres variables se escriben en Render, nunca aquí.
+services:
+  - type: web
+    name: donaburger-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    envVars:
+      - key: DB_URL
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false

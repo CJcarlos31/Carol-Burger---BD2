@@ -1,4 +1,8 @@
-const API = 'http://localhost:8080/api';
+// En desarrollo (este PC o la red local) la API corre en el puerto 8080 del mismo equipo.
+// Publicada en internet, se usa la ruta /api del mismo dominio.
+const ES_LOCAL = location.protocol === 'file:'
+  || /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
+const API = ES_LOCAL ? `http://${location.hostname || 'localhost'}:8080/api` : '/api';
 // El navegador administra la interacción y la vista; el backend valida y calcula los datos del negocio.
 const tokenSesion = () => sessionStorage.getItem('token');
 function limpiarSesion() {

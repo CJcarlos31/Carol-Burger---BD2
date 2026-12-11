@@ -1,7 +1,7 @@
 // Service worker de Doña Burger.
 // Guarda la "cáscara" de la app (HTML, CSS, JS, íconos) para que abra rápido y sin red.
-// Las llamadas a la API (localhost:8080) NO pasan por aquí: los pedidos siempre son en vivo.
-const VERSION = 'donaburger-v1';
+// Las llamadas a la API NO pasan por aquí: los pedidos siempre son en vivo.
+const VERSION = 'donaburger-v2';
 const CASCARA = [
   './',
   './login.html',
@@ -34,7 +34,8 @@ self.addEventListener('activate', event => {
 // si no hay, se usa la copia guardada.
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     fetch(request)
