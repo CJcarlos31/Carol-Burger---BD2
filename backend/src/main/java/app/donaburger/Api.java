@@ -1,11 +1,13 @@
 package app.donaburger;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -14,6 +16,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -24,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /* Los DTOs definen el contrato HTTP sin exponer las entidades JPA. */
@@ -33,13 +36,16 @@ record LoginResponse(String rol, String token, OffsetDateTime vence) {}
 record SessionResponse(String rol, OffsetDateTime vence) {}
 record MenuRequest(
         @NotBlank(message = "Escribe el nombre del producto") String nombre,
-        @NotNull(message = "Escribe un precio") @PositiveOrZero(message = "El precio no puede ser negativo") Integer precio,
-        @NotNull(message = "Indica el stock disponible") @PositiveOrZero(message = "El stock no puede ser negativo") Integer stock,
+        @NotNull(message = "Escribe un precio")
+        @DecimalMin(value = "0.00", message = "El precio no puede ser negativo")
+        @Digits(integer = 10, fraction = 2, message = "El precio admite hasta 2 decimales") BigDecimal precio,
         String emo,
         @NotBlank(message = "Selecciona un tipo de producto") String tipo) {}
+record DisponibilidadRequest(@NotNull(message = "Indica si el producto está disponible") Boolean disponible) {}
 record ItemRequest(
         @NotNull(message = "Selecciona un producto") Long id_prod,
-        @NotNull(message = "Indica la cantidad") @Positive(message = "La cantidad debe ser mayor que cero") Integer cant,
+        @NotNull(message = "Indica la cantidad") @Positive(message = "La cantidad debe ser mayor que cero")
+        @Max(value = 99, message = "La cantidad máxima por producto es 99") Integer cant,
         List<String> notas) {}
 record PedidoRequest(
         @NotBlank(message = "Escribe el destino del pedido") String destino,
@@ -47,9 +53,9 @@ record PedidoRequest(
 record CotizarRequest(@NotEmpty(message = "Agrega al menos un producto") List<@Valid ItemRequest> items) {}
 record EstadoRequest(@NotBlank(message = "Indica el estado") String estado) {}
 record GrupoCambios(String titulo, String emo, List<String> tipos, List<String> opciones) {}
-record CotizacionItem(Long id_prod, String nombre, Integer precio, Integer cant, List<String> notas) {}
-record CotizacionResponse(Integer total, List<CotizacionItem> items) {}
-record EstadisticasResponse(Long ventas, Long entregados, Double promedio, String masVendido) {}
+record CotizacionItem(Long id_prod, String nombre, BigDecimal precio, Integer cant, List<String> notas) {}
+record CotizacionResponse(BigDecimal total, List<CotizacionItem> items) {}
+record EstadisticasResponse(BigDecimal ventas, Long entregados, BigDecimal promedio, String masVendido) {}
 
 /* Devuelve los errores esperados de la API con un mensaje JSON uniforme. */
 @RestControllerAdvice
@@ -191,8 +197,11 @@ class AppService {
         this.pedidos = pedidos;
     }
 
-    List<Producto> listarMenu() {
-        return menu.findByEliminadoFalseOrderByIdAsc();
+    /** El administrador ve todo el menú; los demás roles solo ven los productos activos. */
+    List<Producto> listarMenu(boolean soloDisponibles) {
+        return soloDisponibles
+                ? menu.findByEliminadoFalseAndDisponibleTrueOrderByIdAsc()
+                : menu.findByEliminadoFalseOrderByIdAsc();
     }
 
     List<String> listarTiposMenu() {
@@ -217,10 +226,18 @@ class AppService {
                 : menu.findById(id).orElseThrow(() -> notFound("Producto no encontrado"));
 
         producto.nombre = request.nombre().trim();
-        producto.precio = request.precio();
-        producto.stock = request.stock();
+        producto.precio = request.precio().setScale(2, RoundingMode.HALF_UP);
         producto.emo = request.emo() == null || request.emo().isBlank() ? "🍽️" : request.emo().trim();
         producto.tipo = request.tipo();
+        producto.actualizado = OffsetDateTime.now();
+        return menu.save(producto);
+    }
+
+    Producto cambiarDisponibilidad(Long id, boolean disponible) {
+        Producto producto = menu.findById(id)
+                .filter(actual -> !actual.eliminado)
+                .orElseThrow(() -> notFound("Producto no encontrado"));
+        producto.disponible = disponible;
         producto.actualizado = OffsetDateTime.now();
         return menu.save(producto);
     }
@@ -262,52 +279,28 @@ class AppService {
     /** Cotiza con precios consultados en PostgreSQL; el navegador nunca envía precios. */
     @Transactional(readOnly = true)
     CotizacionResponse cotizar(List<ItemRequest> itemsSolicitados) {
-        Map<Long, Integer> cantidades = totalizarCantidades(itemsSolicitados);
         Map<Long, Producto> productos = new java.util.HashMap<>();
-        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
-            Producto producto = productoDisponible(entrada.getKey());
-            validarStock(producto, entrada.getValue());
-            productos.put(producto.id, producto);
+        for (ItemRequest solicitado : itemsSolicitados) {
+            productos.computeIfAbsent(solicitado.id_prod(), this::productoDisponible);
         }
 
         List<CotizacionItem> itemsCotizados = new ArrayList<>();
-        int total = 0;
+        BigDecimal total = BigDecimal.ZERO;
 
         for (ItemRequest solicitado : itemsSolicitados) {
             Producto producto = productos.get(solicitado.id_prod());
             List<String> notas = normalizarNotas(producto.tipo, solicitado.notas());
-            total = Math.addExact(total, Math.multiplyExact(producto.precio, solicitado.cant()));
+            total = total.add(producto.precio.multiply(BigDecimal.valueOf(solicitado.cant())));
             itemsCotizados.add(new CotizacionItem(
                     producto.id, producto.nombre, producto.precio, solicitado.cant(), notas));
         }
-        return new CotizacionResponse(total, itemsCotizados);
+        return new CotizacionResponse(total.setScale(2, RoundingMode.HALF_UP), itemsCotizados);
     }
 
     /** Crea el pedido y sus productos en una transacción con precios y turno calculados en Java. */
     @Transactional
     Pedido crearPedido(PedidoRequest request) {
-        // Bloquea en orden de ID para que dos pedidos simultáneos no vendan las mismas unidades.
-        Map<Long, Integer> cantidades = totalizarCantidades(request.items());
-        Map<Long, Producto> productosBloqueados = new java.util.HashMap<>();
-        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
-            Producto producto = menu.bloquearPorId(entrada.getKey())
-                    .filter(actual -> !actual.eliminado)
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.CONFLICT, "Un producto del pedido ya no está disponible"));
-            validarStock(producto, entrada.getValue());
-            productosBloqueados.put(producto.id, producto);
-        }
-
         CotizacionResponse cotizacion = cotizar(request.items());
-
-        // Se descuenta solo después de validar todas las líneas; si algo falla, la transacción revierte.
-        OffsetDateTime ahora = OffsetDateTime.now(RESTAURANT_ZONE);
-        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
-            Producto producto = productosBloqueados.get(entrada.getKey());
-            producto.stock -= entrada.getValue();
-            producto.actualizado = ahora;
-        }
-        menu.saveAll(productosBloqueados.values());
 
         // Bloquea una fila estable para que dos solicitudes no reciban el mismo turno.
         if (pedidos.bloquearTurno().isEmpty()) {
@@ -358,13 +351,6 @@ class AppService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Transición no permitida para el rol");
         }
 
-        if (!pedido.estado.equals(estadoNuevo)) {
-            if (!pedido.estado.equals("cancelado") && estadoNuevo.equals("cancelado")) {
-                devolverStock(pedido);
-            } else if (pedido.estado.equals("cancelado") && !estadoNuevo.equals("cancelado")) {
-                reservarStock(pedido);
-            }
-        }
         pedido.estado = estadoNuevo;
         pedido.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
         return pedidos.save(pedido);
@@ -384,81 +370,24 @@ class AppService {
                 .findFirst()
                 .orElse("Sin ventas");
 
-        return new EstadisticasResponse(
-                resumen.getVentas(),
-                resumen.getEntregados(),
-                resumen.getPromedio(),
-                masVendido);
-    }
+        BigDecimal ventas = resumen.getVentas().setScale(2, RoundingMode.HALF_UP);
+        long entregados = resumen.getEntregados();
+        BigDecimal promedio = entregados == 0
+                ? BigDecimal.ZERO.setScale(2)
+                : ventas.divide(BigDecimal.valueOf(entregados), 2, RoundingMode.HALF_UP);
 
-    /** Suma artículos repetidos antes de comparar contra el inventario disponible. */
-    private Map<Long, Integer> totalizarCantidades(List<ItemRequest> items) {
-        Map<Long, Integer> cantidades = new TreeMap<>();
-        try {
-            for (ItemRequest item : items) {
-                cantidades.merge(item.id_prod(), item.cant(), Math::addExact);
-            }
-        } catch (ArithmeticException exception) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La cantidad solicitada es demasiado grande");
-        }
-        return cantidades;
-    }
-
-    private void validarStock(Producto producto, int cantidad) {
-        if (producto.stock < cantidad) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Stock insuficiente para " + producto.nombre + ". Disponibles: " + producto.stock);
-        }
-    }
-
-    /** Devuelve al inventario productos de un pedido que acaba de cancelarse. */
-    private void devolverStock(Pedido pedido) {
-        Map<Long, Integer> cantidades = cantidadesDePedido(pedido);
-        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
-            menu.bloquearPorId(entrada.getKey()).ifPresent(producto -> {
-                try {
-                    producto.stock = Math.addExact(producto.stock, entrada.getValue());
-                } catch (ArithmeticException exception) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "El stock supera el límite permitido");
-                }
-                producto.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
-            });
-        }
-    }
-
-    /** Reserva nuevamente las unidades si Admin reactiva un pedido cancelado. */
-    private void reservarStock(Pedido pedido) {
-        Map<Long, Integer> cantidades = cantidadesDePedido(pedido);
-        for (Map.Entry<Long, Integer> entrada : cantidades.entrySet()) {
-            Producto producto = menu.bloquearPorId(entrada.getKey())
-                    .filter(actual -> !actual.eliminado)
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.CONFLICT, "Un producto del pedido ya no está disponible"));
-            validarStock(producto, entrada.getValue());
-            producto.stock -= entrada.getValue();
-            producto.actualizado = OffsetDateTime.now(RESTAURANT_ZONE);
-        }
-    }
-
-    private Map<Long, Integer> cantidadesDePedido(Pedido pedido) {
-        Map<Long, Integer> cantidades = new TreeMap<>();
-        try {
-            for (ItemPedido item : pedido.items_pedido) {
-                if (item.idProd != null) {
-                    cantidades.merge(item.idProd, item.cant, Math::addExact);
-                }
-            }
-        } catch (ArithmeticException exception) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "La cantidad del pedido supera el límite permitido");
-        }
-        return cantidades;
+        return new EstadisticasResponse(ventas, entregados, promedio, masVendido);
     }
 
     private Producto productoDisponible(Long id) {
-        return menu.findById(id)
-                .filter(producto -> !producto.eliminado)
+        Producto producto = menu.findById(id)
+                .filter(actual -> !actual.eliminado)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Producto no disponible"));
+        if (!producto.disponible) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, producto.nombre + " no está disponible por ahora");
+        }
+        return producto;
     }
 
     /** Acepta solo opciones del catálogo del servidor y resuelve notas incompatibles. */
@@ -516,8 +445,8 @@ class ApiController {
 
     @GetMapping("/menu")
     List<Producto> menu(@RequestHeader("Authorization") String authorization) {
-        exigirRol(authorization);
-        return service.listarMenu();
+        boolean esAdmin = "admin".equals(exigirRol(authorization));
+        return service.listarMenu(!esAdmin);
     }
 
     @GetMapping("/menu/tipos")
@@ -558,6 +487,16 @@ class ApiController {
             @Valid @RequestBody MenuRequest request) {
         exigirAdmin(authorization);
         return service.guardarProducto(id, request);
+    }
+
+    /** Activa o desactiva un producto sin borrarlo; lo desactivado desaparece del mostrador. */
+    @PatchMapping("/menu/{id}/disponible")
+    Producto cambiarDisponibilidad(
+            @RequestHeader("Authorization") String authorization,
+            @PathVariable Long id,
+            @Valid @RequestBody DisponibilidadRequest request) {
+        exigirAdmin(authorization);
+        return service.cambiarDisponibilidad(id, request.disponible());
     }
 
     @DeleteMapping("/menu/{id}")

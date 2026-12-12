@@ -1,7 +1,7 @@
 // Service worker de Doña Burger.
 // Guarda la "cáscara" de la app (HTML, CSS, JS, íconos) para que abra rápido y sin red.
 // Las llamadas a la API NO pasan por aquí: los pedidos siempre son en vivo.
-const VERSION = 'donaburger-v2';
+const VERSION = 'donaburger-v3';
 const CASCARA = [
   './',
   './login.html',

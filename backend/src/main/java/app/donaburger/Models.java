@@ -20,6 +20,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -48,10 +49,11 @@ class Producto {
     public Long id;
 
     public String nombre;
-    public Integer precio;
-    public Integer stock;
+    public BigDecimal precio;
     public String emo;
     public String tipo;
+    // El administrador activa o desactiva el producto; solo los activos aparecen en el mostrador.
+    public boolean disponible = true;
     public boolean eliminado;
     public OffsetDateTime actualizado;
 }
@@ -65,7 +67,7 @@ class Pedido {
 
     public Integer turno;
     public String destino;
-    public Integer total;
+    public BigDecimal total;
     public String estado;
     public OffsetDateTime creado;
     public OffsetDateTime actualizado;
@@ -92,7 +94,7 @@ class ItemPedido {
     public Long idProd;
 
     public String nombre;
-    public Integer precio;
+    public BigDecimal precio;
     public Integer cant;
 
     // PostgreSQL almacena las notas del producto como un arreglo de texto.
@@ -108,10 +110,7 @@ interface UsuarioRepo extends JpaRepository<Usuario, Long> {
 interface MenuRepo extends JpaRepository<Producto, Long> {
     List<Producto> findByEliminadoFalseOrderByIdAsc();
 
-    // Serializa la venta del mismo producto para impedir stock negativo en pedidos simultáneos.
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select producto from Producto producto where producto.id = :id")
-    Optional<Producto> bloquearPorId(@Param("id") Long id);
+    List<Producto> findByEliminadoFalseAndDisponibleTrueOrderByIdAsc();
 }
 
 interface PedidoRepo extends JpaRepository<Pedido, Long> {
@@ -151,9 +150,8 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
 
     /** Resume únicamente pedidos entregados dentro del rango horario de Bogotá. */
     @Query("""
-            select coalesce(sum(p.total), 0) as ventas,
-                   count(p) as entregados,
-                   coalesce(avg(p.total), 0) as promedio
+            select coalesce(sum(p.total), 0bd) as ventas,
+                   count(p) as entregados
             from Pedido p
             where p.estado = 'entregado'
               and p.creado >= :inicio
@@ -181,7 +179,6 @@ interface PedidoRepo extends JpaRepository<Pedido, Long> {
 
 /** Resultado agregado de ventas; los alias corresponden a los nombres de estos getters. */
 interface ResumenVentasProjection {
-    Long getVentas();
+    BigDecimal getVentas();
     Long getEntregados();
-    Double getPromedio();
 }

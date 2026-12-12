@@ -53,6 +53,16 @@ Si la dirección de Render **no** es `https://donaburger-api.onrender.com`, cám
 - **Android (Chrome):** abre la dirección, menú ⋮ > **Instalar app** o **Agregar a pantalla principal**.
 - **iPhone (Safari):** abre la dirección, botón **Compartir** > **Agregar a inicio**.
 
+## Actualizar una base de datos ya publicada
+
+Cuando cambie la estructura de las tablas (por ejemplo, precios decimales o productos activos/desactivados), hay que actualizar Neon **antes** de publicar el código nuevo:
+
+1. En el SQL Editor de Neon, pega el contenido actualizado de `database/database.sql` y ejecútalo. Es seguro repetirlo: no borra pedidos ni productos, y solo cambia lo que falta.
+2. **No** vuelvas a ejecutar `database/data.sql`: duplicaría el menú.
+3. Sube el código a GitHub. Render y Vercel se actualizan solos.
+
+Entre el paso 1 y el 3 la página puede fallar unos minutos, así que no lo hagas durante una demostración.
+
 ## El día de la demostración
 
 - El plan gratuito de Render apaga el servidor cuando nadie lo usa. Abre la página unos minutos antes e inicia sesión para despertarlo.

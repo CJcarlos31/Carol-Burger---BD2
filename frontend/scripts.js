@@ -44,7 +44,12 @@ let claveCotizacion = '';
 let ultimoErrorCarga = '';
 
 const $ = id => document.getElementById(id);
-const pesos = n => '$' + Number(n).toLocaleString('es-CO');
+// Los pesos enteros se muestran sin decimales; si hay centavos, siempre con dos cifras.
+const pesos = n => {
+  const valor = Number(n);
+  const decimales = Number.isInteger(valor) ? 0 : 2;
+  return '$' + valor.toLocaleString('es-CO', { minimumFractionDigits: decimales, maximumFractionDigits: decimales });
+};
 
 // Evita inyección de HTML con texto escrito por usuarios (nombre de cliente, notas...)
 function esc(t) {
@@ -163,7 +168,12 @@ async function recargarTodo() {
     ultimoErrorCarga = '';
   }
 
-  if ($('rejilla-productos')) { pintarProductos(); pintarComanda(); }
+  if ($('rejilla-productos')) {
+    const antes = carrito.length;
+    carrito = carrito.filter(i => menu.some(p => p.id === i.idProd));
+    if (carrito.length < antes) mostrarAviso('Un producto ya no está disponible y se quitó del pedido.');
+    pintarProductos(); pintarComanda();
+  }
   if ($('lista-menu')) pintarMenuAdmin();
   pintarTiquetes();
 }
@@ -257,11 +267,10 @@ function pintarProductos() {
   $('rejilla-productos').innerHTML = menu.map(p => {
     const enCarrito = carrito.filter(i => i.idProd === p.id).reduce((s, i) => s + i.cant, 0);
     return `
-      <button class="producto" onclick="agregar(${p.id})" ${p.stock <= 0 ? 'disabled' : ''}>
+      <button class="producto" onclick="agregar(${p.id})">
         <span class="nom"><span>${esc(p.emo)}</span> ${esc(p.nombre)}</span>
         <span class="fila">
           <span class="precio">${pesos(p.precio)}</span>
-          <span class="stock-producto">${p.stock > 0 ? `${p.stock} disponibles` : 'Agotado'}</span>
           ${enCarrito ? `<span class="cuenta">${enCarrito}</span>` : `<span class="mas">+ Agregar</span>`}
         </span>
       </button>`;
@@ -271,11 +280,6 @@ function pintarProductos() {
 function agregar(idProd) {
   const p = menu.find(x => x.id === idProd);
   if (!p) return;
-  const cantidadActual = carrito.filter(item => item.idProd === idProd).reduce((total, item) => total + item.cant, 0);
-  if (cantidadActual >= p.stock) {
-    mostrarAviso(`No hay más unidades disponibles de ${p.nombre}.`);
-    return;
-  }
   const existente = carrito.find(i => i.idProd === idProd && i.notas.length === 0);
   if (existente) existente.cant++;
   else carrito.push({ idProd, cant: 1, notas: [] });
@@ -284,12 +288,7 @@ function agregar(idProd) {
 }
 
 function cambiarCantidad(idx, delta) {
-  const producto = menu.find(item => item.id === carrito[idx].idProd);
-  const cantidadActual = carrito.filter(item => item.idProd === carrito[idx].idProd).reduce((total, item) => total + item.cant, 0);
-  if (delta > 0 && producto && cantidadActual + delta > producto.stock) {
-    mostrarAviso(`Solo quedan ${producto.stock} unidades de ${producto.nombre}.`);
-    return;
-  }
+  if (delta > 0 && carrito[idx].cant >= 99) return;
   carrito[idx].cant += delta;
   if (carrito[idx].cant <= 0) carrito.splice(idx, 1);
   pintarProductos();
@@ -513,12 +512,13 @@ function pintarMenuAdmin() {
     return;
   }
   $('lista-menu').innerHTML = menu.map(p => `
-    <li class="fila-menu" data-id="${p.id}">
+    <li class="fila-menu${p.disponible ? '' : ' fila-menu-inactiva'}" data-id="${p.id}">
       <span class="fila-menu-emo" aria-hidden="true">${esc(p.emo)}</span>
       <span class="fila-menu-nombre">${esc(p.nombre)}</span>
-      <span class="fila-menu-stock">Stock: ${p.stock}</span>
+      <span class="fila-menu-estado">${p.disponible ? '✅ Activo' : '⛔ Desactivado'}</span>
       <span class="fila-menu-precio">${pesos(p.precio)}</span>
       <div class="fila-menu-acciones">
+        <button type="button" class="btn-fila btn-alternar" data-accion="alternar" aria-label="${p.disponible ? 'Desactivar' : 'Activar'} ${esc(p.nombre)}">${p.disponible ? '⏸️ Desactivar' : '▶️ Activar'}</button>
         <button type="button" class="btn-fila btn-cambiar" data-accion="cambiar" aria-label="Cambiar ${esc(p.nombre)}">✏️ Cambiar</button>
         <button type="button" class="btn-fila btn-quitar" data-accion="quitar" aria-label="Quitar ${esc(p.nombre)}">🗑️ Quitar</button>
       </div>
@@ -530,9 +530,7 @@ function dialogoProducto(id) {
   abrirDialogo(p ? 'Cambiar producto' : 'Agregar producto', '',
     `<input id="f-nombre" class="campo" placeholder="Nombre" maxlength="60" value="${esc(p ? p.nombre : '')}">
      <div style="height:.6rem"></div>
-     <input id="f-precio" class="campo" type="number" min="0" step="500" placeholder="Precio en COP" value="${p ? p.precio : ''}">
-     <div style="height:.6rem"></div>
-     <input id="f-stock" class="campo" type="number" min="0" step="1" placeholder="Unidades disponibles" value="${p ? p.stock : 100}" required>
+     <input id="f-precio" class="campo" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Precio en COP (ej: 15000.50)" value="${p ? p.precio : ''}">
      <div style="height:.6rem"></div>
      <input id="f-emo" class="campo" placeholder="Emoji (ej: 🍔)" maxlength="4" value="${esc(p ? p.emo : '')}">
      <div style="height:.6rem"></div>
@@ -548,8 +546,7 @@ function dialogoProducto(id) {
 async function guardarProducto(id) {
   const datos = {
     nombre: $('f-nombre').value,
-    precio: parseInt($('f-precio').value, 10),
-    stock: parseInt($('f-stock').value, 10),
+    precio: $('f-precio').value === '' ? null : Number($('f-precio').value),
     emo: $('f-emo').value,
     tipo: $('f-tipo').value
   };
@@ -584,6 +581,22 @@ function confirmarQuitar(id) {
   abrirDialogo('¿Quitar del menú?', p.nombre + ' dejará de aparecer en el mostrador.',
     `<button class="btn btn-papel" onclick="cerrarDialogo()">Volver</button>
      <button class="btn btn-verde" onclick="quitarProducto(${id})">Sí, quitar</button>`);
+}
+
+async function alternarDisponible(id) {
+  const p = menu.find(x => x.id === id);
+  if (!p) return;
+  try {
+    const guardado = await api(`/menu/${id}/disponible`, {
+      method: 'PATCH',
+      body: JSON.stringify({ disponible: !p.disponible })
+    });
+    menu = menu.map(producto => producto.id === id ? guardado : producto);
+    pintarMenuAdmin();
+    mostrarAviso(guardado.disponible ? `${guardado.nombre} activado.` : `${guardado.nombre} desactivado.`);
+  } catch (error) {
+    abrirDialogo('No se pudo actualizar', error.message, `<button class="btn btn-papel" onclick="cerrarDialogo()">Entendido</button>`);
+  }
 }
 
 async function quitarProducto(id) {
@@ -630,6 +643,7 @@ function iniciarAdmin() {
     const btn = e.target.closest('button[data-accion]');
     if (!btn) return;
     const id = Number(btn.closest('.fila-menu').dataset.id);
+    if (btn.dataset.accion === 'alternar') alternarDisponible(id);
     if (btn.dataset.accion === 'cambiar') dialogoProducto(id);
     if (btn.dataset.accion === 'quitar') confirmarQuitar(id);
   });

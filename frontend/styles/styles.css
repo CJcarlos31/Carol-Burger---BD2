@@ -356,7 +356,7 @@ select.campo {
 .producto .fila {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "precio accion" "stock accion";
+  grid-template-areas: "precio accion";
   align-items: center;
   gap: 0.25rem 0.65rem;
   min-width: 0;
@@ -366,14 +366,6 @@ select.campo {
   min-width: 0;
   font-size: 1.05rem;
   color: var(--tinta-suave);
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-.producto .stock-producto {
-  grid-area: stock;
-  min-width: 0;
-  color: var(--tinta-suave);
-  font-size: 0.85rem;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -701,7 +693,7 @@ select.campo {
 .fila-menu {
   display: grid;
   grid-template-columns: auto 1fr auto auto auto;
-  grid-template-areas: "emo nombre stock precio acciones";
+  grid-template-areas: "emo nombre estado precio acciones";
   align-items: center;
   -moz-column-gap: 0.85rem;
        column-gap: 0.85rem;
@@ -710,6 +702,10 @@ select.campo {
   border: 3px solid var(--tinta);
   border-radius: var(--r);
   box-shadow: var(--sombra);
+}
+.fila-menu-inactiva {
+  opacity: 0.65;
+  background: var(--papel-2);
 }
 .fila-menu-vacia {
   display: block;
@@ -749,8 +745,8 @@ select.campo {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.fila-menu-stock {
-  grid-area: stock;
+.fila-menu-estado {
+  grid-area: estado;
   color: var(--tinta-suave);
   font-size: 0.9rem;
   font-weight: 700;
@@ -765,14 +761,14 @@ select.campo {
 @media (max-width: 720px) {
   .fila-menu {
     grid-template-columns: auto 1fr;
-    grid-template-areas: "emo nombre" "emo stock" "emo precio" "acciones acciones";
+    grid-template-areas: "emo nombre" "emo estado" "emo precio" "acciones acciones";
     row-gap: 0.35rem;
   }
   .fila-menu-precio {
     justify-self: start;
     min-width: 0;
   }
-  .fila-menu-stock {
+  .fila-menu-estado {
     align-self: end;
   }
   .fila-menu-acciones {
@@ -1068,10 +1064,9 @@ select.campo {
   .rejilla-productos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .producto { min-height: 168px; padding: 0.65rem; }
   .producto .nom { font-size: 1rem; }
-  .producto .fila { grid-template-columns: minmax(0, 1fr); grid-template-areas: "precio" "stock" "accion"; gap: 0.2rem; }
+  .producto .fila { grid-template-columns: minmax(0, 1fr); grid-template-areas: "precio" "accion"; gap: 0.2rem; }
   .producto .mas, .producto .cuenta { justify-self: stretch; }
   .producto .mas { padding: 0.25rem 0.4rem; font-size: 0.95rem; }
-  .producto .stock-producto { font-size: 0.78rem; }
   .lista-tiquetes {
     grid-template-columns: 1fr;
   }

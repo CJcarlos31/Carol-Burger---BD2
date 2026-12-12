@@ -334,9 +334,8 @@ select.campo {
 
   &:active { transform: translateY(3px); box-shadow: none; }
   .nom { min-width: 0; font-weight: 700; font-size: 1.2rem; line-height: 1.2; overflow-wrap: anywhere; }
-  .fila { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "precio accion" "stock accion"; align-items: center; gap: .25rem .65rem; min-width: 0; }
+  .fila { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "precio accion"; align-items: center; gap: .25rem .65rem; min-width: 0; }
   .precio { grid-area: precio; min-width: 0; font-size: 1.05rem; color: var(--tinta-suave); font-weight: 700; overflow-wrap: anywhere; }
-  .stock-producto { grid-area: stock; min-width: 0; color: var(--tinta-suave); font-size: .85rem; font-weight: 700; overflow-wrap: anywhere; }
   .mas { grid-area: accion; justify-self: end; max-width: 100%; background: var(--mostaza); border: 2px solid var(--tinta); border-radius: 10px; padding: .25rem .7rem; font-weight: 700; font-size: 1.05rem; overflow-wrap: anywhere; text-align: center; }
   .cuenta { grid-area: accion; justify-self: end; max-width: 100%; background: var(--lechuga); color: #fff; border-radius: 999px; padding: .15rem .7rem; font-weight: 700; }
   &:disabled { cursor: not-allowed; opacity: .65; }
@@ -561,7 +560,7 @@ $menu-quitar-texto: #8E1116;
 .fila-menu {
   display: grid;
   grid-template-columns: auto 1fr auto auto auto;
-  grid-template-areas: "emo nombre stock precio acciones";
+  grid-template-areas: "emo nombre estado precio acciones";
   align-items: center;
   column-gap: .85rem;
   padding: .8rem 1rem;
@@ -569,6 +568,8 @@ $menu-quitar-texto: #8E1116;
   border: 3px solid var(--tinta);
   border-radius: var(--r);
   box-shadow: var(--sombra);
+
+  &-inactiva { opacity: .65; background: var(--papel-2); }
 
   &-vacia {
     display: block;
@@ -612,8 +613,8 @@ $menu-quitar-texto: #8E1116;
     font-variant-numeric: tabular-nums;
   }
 
-  &-stock {
-    grid-area: stock;
+  &-estado {
+    grid-area: estado;
     color: var(--tinta-suave);
     font-size: .9rem;
     font-weight: 700;
@@ -631,7 +632,7 @@ $menu-quitar-texto: #8E1116;
     grid-template-columns: auto 1fr;
     grid-template-areas:
       "emo nombre"
-      "emo stock"
+      "emo estado"
       "emo precio"
       "acciones acciones";
     row-gap: .35rem;
@@ -641,7 +642,7 @@ $menu-quitar-texto: #8E1116;
       min-width: 0;
     }
 
-    &-stock { align-self: end; }
+    &-estado { align-self: end; }
  
     &-acciones {
       display: grid;
@@ -786,10 +787,9 @@ $menu-quitar-texto: #8E1116;
   .rejilla-productos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .producto { min-height: 168px; padding: .65rem; }
   .producto .nom { font-size: 1rem; }
-  .producto .fila { grid-template-columns: minmax(0, 1fr); grid-template-areas: "precio" "stock" "accion"; gap: .2rem; }
+  .producto .fila { grid-template-columns: minmax(0, 1fr); grid-template-areas: "precio" "accion"; gap: .2rem; }
   .producto .mas, .producto .cuenta { justify-self: stretch; }
   .producto .mas { padding: .25rem .4rem; font-size: .95rem; }
-  .producto .stock-producto { font-size: .78rem; }
   .lista-tiquetes { grid-template-columns: 1fr; }
   .contenido { padding: .8rem; }
 }
